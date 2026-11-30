@@ -1,0 +1,85 @@
+name: Test basic SSH commit signing setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide deprecate-master.sh helper expected next to the action
+        run: |
+          # The action calls "$GITHUB_ACTION_PATH/../deprecate-master.sh", which
+          # lives in the parent Homebrew/actions repo. Provide a no-op if absent.
+          f="$GITHUB_WORKSPACE/../deprecate-master.sh"
+          if [ ! -e "$f" ]; then
+            printf '#!/bin/bash\necho "deprecate-master stub: $*"\n' > "$f"
+            chmod +x "$f"
+          fi
+      - name: Configure git identity and generate test signing key
+        id: key
+        run: |
+          git config --global user.email "signer@example.com"
+          git config --global user.name "Test Signer"
+          tmp="$(mktemp -d)"
+          ssh-keygen -q -t ed25519 -N "" -C "test" -f "$tmp/id"
+          echo "pubkey=$(cut -d' ' -f1,2 "$tmp/id.pub")" >> "$GITHUB_OUTPUT"
+          {
+            echo "private<<KEYEOF"
+            cat "$tmp/id"
+            echo "KEYEOF"
+          } >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          signing_key: ${{ steps.key.outputs.private }}
+      - name: Assert git config set for SSH signing
+        env:
+          PUBKEY: ${{ steps.key.outputs.pubkey }}
+        run: |
+          fmt="$(git config --global gpg.format)"
+          sign="$(git config --global commit.gpgsign)"
+          skey="$(git config --global user.signingkey)"
+          asf="$(git config --global gpg.ssh.allowedSignersFile)"
+          echo "gpg.format=$fmt commit.gpgsign=$sign signingkey=$skey allowedSignersFile=$asf"
+          [ "$fmt" = "ssh" ] || { echo "FAIL: gpg.format"; exit 1; }
+          [ "$sign" = "true" ] || { echo "FAIL: commit.gpgsign"; exit 1; }
+          # signingkey is the full public key line (may include a trailing comment)
+          skey_norm="$(echo "$skey" | cut -d' ' -f1,2)"
+          [ "$skey_norm" = "$PUBKEY" ] || { echo "FAIL: signingkey mismatch"; exit 1; }
+          [ -n "$asf" ] || { echo "FAIL: allowedSignersFile empty"; exit 1; }
+          echo "PASS"
+      - name: Assert allowed_signers contains email and public key
+        env:
+          PUBKEY: ${{ steps.key.outputs.pubkey }}
+        run: |
+          cat ~/.ssh/allowed_signers
+          if ! grep -qF "signer@example.com ${PUBKEY}" ~/.ssh/allowed_signers; then
+            echo "FAIL: allowed signer entry missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert SSH agent exported and key loaded
+        env:
+          PUBKEY: ${{ steps.key.outputs.pubkey }}
+        run: |
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK SSH_AGENT_PID=$SSH_AGENT_PID"
+          [ -n "$SSH_AUTH_SOCK" ] || { echo "FAIL: SSH_AUTH_SOCK not exported"; exit 1; }
+          [ -n "$SSH_AGENT_PID" ] || { echo "FAIL: SSH_AGENT_PID not exported"; exit 1; }
+          ssh-add -L
+          if ! ssh-add -L | grep -qF "$PUBKEY"; then
+            echo "FAIL: key not loaded into agent"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert a commit is signed and verifies
+        run: |
+          d="$(mktemp -d)"
+          cd "$d"
+          git init -q
+          git commit -q --allow-empty -m "signed commit"
+          git log --show-signature -1
+          if ! git verify-commit HEAD; then
+            echo "FAIL: commit signature did not verify"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,48 @@
+name: Test existing same-repo PR is returned without creating (stub gh CLI)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install stub gh CLI
+        run: |
+          mkdir -p /tmp/stubbin
+          cat > /tmp/stubbin/gh <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/gh-calls.log
+          if [ "$1" = "api" ]; then
+            # first PR is from a fork (different repo ids), second is same-repo
+            echo '[[{"number":11,"head":{"repo":{"id":2}},"base":{"repo":{"id":1}}},{"number":77,"head":{"repo":{"id":1}},"base":{"repo":{"id":1}}}]]'
+            exit 0
+          fi
+          if [ "$1" = "pr" ]; then
+            touch /tmp/gh-create-called
+            echo "https://github.com/example/repo/pull/9999"
+            exit 0
+          fi
+          exit 1
+          EOF
+          chmod +x /tmp/stubbin/gh
+          echo "/tmp/stubbin" >> "$GITHUB_PATH"
+          if ! command -v jq >/dev/null 2>&1; then
+            (sudo apt-get update && sudo apt-get install -y jq) || (apt-get update && apt-get install -y jq)
+          fi
+      - id: action
+        uses: .
+        with:
+          head: feature/existing
+          repository: example/repo
+      - name: Assert existing PR returned
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: '$NUMBER' created: '$CREATED'"
+          cat /tmp/gh-calls.log
+          if [ "$NUMBER" != "77" ]; then echo "FAIL: expected 77"; exit 1; fi
+          if [ "$CREATED" != "false" ]; then echo "FAIL: expected created=false"; exit 1; fi
+          if [ -e /tmp/gh-create-called ]; then echo "FAIL: gh pr create should not be called"; exit 1; fi
+          if grep -q 'base=' /tmp/gh-calls.log; then echo "FAIL: base filter should be absent"; exit 1; fi
+          echo "PASS"

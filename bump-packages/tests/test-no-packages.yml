@@ -1,0 +1,31 @@
+name: Test no packages means no brew bump
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake brew
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/brew" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-brew.log
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/brew"
+          rm -f /tmp/fake-brew.log
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+      - name: Assert brew bump was not called
+        run: |
+          cat /tmp/fake-brew.log 2>/dev/null || true
+          if [ -f /tmp/fake-brew.log ] && grep -q '^bump' /tmp/fake-brew.log; then
+            echo "FAIL: brew bump should not run without formulae or casks"
+            exit 1
+          fi
+          echo "PASS"

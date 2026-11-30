@@ -1,0 +1,77 @@
+name: Test cask disabled on only some platforms is reported, not removed
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake brew, tap and Ruby
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-env.sh"
+      - name: Create tap fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p "$TAP_DIRECTORY/Casks"
+          printf '# intel-disabled\n  disable! date: "2000-01-01", because: :unmaintained\n' > "$TAP_DIRECTORY/Casks/intel-disabled.rb"
+          cat > "$CASK_JSON" <<EOF
+          {"casks":[
+            {"token":"intel-disabled","tap":"$TAP_NAME","disabled":false,"disable_date":null,
+             "ruby_source_path":"Casks/intel-disabled.rb",
+             "supported_platforms":["arm64_tahoe","tahoe","x86_64_linux"],
+             "variations":{
+               "tahoe":{"disabled":true,"disable_date":"$DATE_14_MONTHS_AGO"},
+               "x86_64_linux":{"disabled":true,"disable_date":"$DATE_14_MONTHS_AGO"}
+             }}
+          ]}
+          EOF
+          cat "$CASK_JSON"
+          git -C "$TAP_DIRECTORY" init -q
+          git -C "$TAP_DIRECTORY" add --all
+          git -C "$TAP_DIRECTORY" commit -q -m "Add fixtures"
+      - id: action
+        uses: .
+        # action.yml references its sibling setup-ruby as '$/setup-ruby', which act
+        # cannot resolve; that one step errors even though main.rb runs and sets outputs.
+        continue-on-error: true
+      - name: Assert action step ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert packages-removed is false
+        env:
+          ACTUAL: ${{ steps.action.outputs.packages-removed }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "false" ]; then
+            echo "FAIL: expected 'false'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert partially-disabled report
+        env:
+          ACTUAL: ${{ steps.action.outputs.partially-disabled-packages }}
+        run: |
+          echo "actual: $ACTUAL"
+          EXPECTED_PREFIX="- \`intel-disabled\` (cask, disabled $DATE_14_MONTHS_AGO): [Casks/intel-disabled.rb]("
+          case "$ACTUAL" in
+            "$EXPECTED_PREFIX"*) ;;
+            *) echo "FAIL: expected report starting with: $EXPECTED_PREFIX"; exit 1 ;;
+          esac
+          case "$ACTUAL" in
+            *"/blob/HEAD/Casks/intel-disabled.rb)") ;;
+            *) echo "FAIL: expected report to link to blob/HEAD/Casks/intel-disabled.rb"; exit 1 ;;
+          esac
+          echo "PASS"
+      - name: Assert cask kept
+        run: |
+          if [ ! -f "$TAP_DIRECTORY/Casks/intel-disabled.rb" ]; then
+            echo "FAIL: cask should be kept"; exit 1
+          fi
+          echo "PASS"

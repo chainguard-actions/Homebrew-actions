@@ -1,0 +1,35 @@
+name: Test fully-qualified formula uses --full-name
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake brew
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/brew" <<'EOF'
+          #!/bin/sh
+          echo "$*" >> /tmp/fake-brew.log
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/brew"
+          rm -f /tmp/fake-brew.log
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          formulae: user/tap/foo
+          fork: "false"
+      - name: Assert brew bump args
+        run: |
+          cat /tmp/fake-brew.log || true
+          ACTUAL="$(grep '^bump' /tmp/fake-brew.log)"
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "bump --no-fork --full-name --open-pr --formulae user/tap/foo" ]; then
+            echo "FAIL: unexpected brew args"
+            exit 1
+          fi
+          echo "PASS"

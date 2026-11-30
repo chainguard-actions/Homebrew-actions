@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Minimal fake `brew` used to exercise the cache-homebrew-prefix action under act
+# without a real Homebrew installation. Every invocation is logged to calls.log.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+echo "$*" >> "$ROOT/calls.log"
+installed="$ROOT/installed.txt"
+touch "$installed"
+
+cmd="${1:-}"
+shift || true
+
+brewfile_names() {
+  grep -E '^[[:space:]]*brew[[:space:]]+"' "$1" \
+    | sed -E 's/^[[:space:]]*brew[[:space:]]+"([^"]+)".*/\1/'
+}
+
+add_installed() {
+  if ! grep -qx "$1" "$installed"; then
+    echo "$1" >> "$installed"
+  fi
+  mkdir -p "$ROOT/prefix/Cellar/$1"
+}
+
+case "$cmd" in
+  --prefix) echo "$ROOT/prefix" ;;
+  --repository) echo "$ROOT/repo" ;;
+  --cache) echo "$ROOT/cache" ;;
+  list) cat "$installed" ;;
+  install)
+    for a in "$@"; do
+      case "$a" in
+        -*) ;;
+        *) add_installed "$a" ;;
+      esac
+    done
+    ;;
+  upgrade) : ;;
+  test-bot) : > "$installed" ;;
+  bundle)
+    sub="install"
+    file="Brewfile"
+    prev=""
+    for a in "$@"; do
+      case "$a" in
+        list|check|install) sub="$a" ;;
+      esac
+      if [ "$prev" = "--file" ]; then
+        file="$a"
+      fi
+      prev="$a"
+    done
+    case "$sub" in
+      list) brewfile_names "$file" ;;
+      check) exit 1 ;;
+      install)
+        while read -r n; do
+          [ -n "$n" ] && add_installed "$n"
+        done < <(brewfile_names "$file")
+        ;;
+    esac
+    ;;
+  *)
+    echo "fake brew: unsupported command '$cmd'" >&2
+    exit 1
+    ;;
+esac

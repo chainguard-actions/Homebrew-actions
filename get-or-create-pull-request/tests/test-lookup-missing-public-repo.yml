@@ -1,0 +1,42 @@
+name: Test lookup only finds no PR for nonexistent branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure gh and jq are available
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            (sudo apt-get update && sudo apt-get install -y jq) || (apt-get update && apt-get install -y jq)
+          fi
+          if ! command -v gh >/dev/null 2>&1; then
+            V=2.63.2
+            curl -sSfL "https://github.com/cli/cli/releases/download/v${V}/gh_${V}_linux_amd64.tar.gz" -o /tmp/gh.tgz
+            tar -xzf /tmp/gh.tgz -C /tmp
+            mkdir -p "$HOME/.local/bin"
+            cp "/tmp/gh_${V}_linux_amd64/bin/gh" "$HOME/.local/bin/gh"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+      - id: action
+        uses: .
+        with:
+          head: actionchain-nonexistent-branch-zz9q
+          repository: Homebrew/brew
+          create-if-missing: 'false'
+      - name: Assert no PR found and nothing created
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: '$NUMBER' created: '$CREATED'"
+          if [ -n "$NUMBER" ]; then
+            echo "FAIL: expected empty number"
+            exit 1
+          fi
+          if [ "$CREATED" != "false" ]; then
+            echo "FAIL: expected created=false"
+            exit 1
+          fi
+          echo "PASS"

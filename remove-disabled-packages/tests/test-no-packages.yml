@@ -1,0 +1,59 @@
+name: Test no disabled packages to remove
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake brew, tap and Ruby
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-env.sh"
+      - name: Create tap fixtures (no disable! calls)
+        run: |
+          set -euo pipefail
+          mkdir -p "$TAP_DIRECTORY/Formula"
+          printf '# active\n' > "$TAP_DIRECTORY/Formula/active.rb"
+          git -C "$TAP_DIRECTORY" init -q
+          git -C "$TAP_DIRECTORY" add --all
+          git -C "$TAP_DIRECTORY" commit -q -m "Add fixtures"
+      - id: action
+        uses: .
+        # action.yml references its sibling setup-ruby as '$/setup-ruby', which act
+        # cannot resolve; that one step errors even though main.rb runs and sets outputs.
+        continue-on-error: true
+      - name: Assert action step ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert packages-removed is false
+        env:
+          ACTUAL: ${{ steps.action.outputs.packages-removed }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "false" ]; then
+            echo "FAIL: expected 'false'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert tap untouched and brew info not called
+        run: |
+          cat "$BREW_LOG"
+          if [ ! -f "$TAP_DIRECTORY/Formula/active.rb" ]; then
+            echo "FAIL: active.rb should be kept"; exit 1
+          fi
+          COUNT="$(git -C "$TAP_DIRECTORY" rev-list --count HEAD)"
+          echo "commits: $COUNT"
+          if [ "$COUNT" != "1" ]; then
+            echo "FAIL: expected no new commits"; exit 1
+          fi
+          if grep -q '^info' "$BREW_LOG"; then
+            echo "FAIL: brew info should not be called"; exit 1
+          fi
+          echo "PASS"

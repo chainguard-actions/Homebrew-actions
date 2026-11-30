@@ -1,0 +1,35 @@
+name: Test close-existing with no matching issue
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # Read-only scenario against a real public repo: listing open issues and
+      # finding no title match means nothing is written and outcome is "none".
+      - id: action
+        uses: .
+        with:
+          repository: Homebrew/actions
+          title: "actionchain-harness nonexistent issue title 7f3c9e2a-0b41-4d6e-9a1f-${{ github.run_id }}"
+          body: "unused body"
+          close-existing: "true"
+      - name: Assert outcome is none
+        env:
+          OUTCOME: ${{ steps.action.outputs.outcome }}
+          NUMBER: ${{ steps.action.outputs.number }}
+          NODE_ID: ${{ steps.action.outputs.node_id }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "number: $NUMBER"
+          echo "node_id: $NODE_ID"
+          if [ "$OUTCOME" != "none" ]; then
+            echo "FAIL: expected outcome 'none'"
+            exit 1
+          fi
+          if [ -n "$NUMBER" ] || [ -n "$NODE_ID" ]; then
+            echo "FAIL: expected number and node_id to be unset"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,40 @@
+name: Test post-build with empty bottles directory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare empty directories
+        run: |
+          rm -rf "$RUNNER_TEMP/bottles" "$RUNNER_TEMP/logs"
+          mkdir -p "$RUNNER_TEMP/bottles" "$RUNNER_TEMP/logs"
+          echo 'log' > "$RUNNER_TEMP/logs/a.log"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          bottles-directory: ${{ runner.temp }}/bottles
+          logs-directory: ${{ runner.temp }}/logs
+          runner: ubuntu-empty
+          cleanup: "false"
+          upload-bottles: "true"
+      - name: Assert outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          if [ ! -d "$RUNNER_TEMP/bottles" ]; then
+            echo "FAIL: bottles directory removed although cleanup=false"
+            exit 1
+          fi
+          if [ ! -f "$RUNNER_TEMP/logs/a.log" ]; then
+            echo "FAIL: logs directory should not be modified"
+            exit 1
+          fi
+          echo "PASS"

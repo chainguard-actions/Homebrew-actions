@@ -1,0 +1,56 @@
+name: Test retry with rebase when remote is ahead
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up diverged local and remote
+        run: |
+          set -e
+          rm -rf /tmp/gtp-rebase
+          mkdir -p /tmp/gtp-rebase
+          cd /tmp/gtp-rebase
+          git init --bare -b main remote.git
+          git init -b main work
+          cd work
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          echo base > base.txt
+          git add base.txt
+          git commit -m "initial"
+          git remote add origin /tmp/gtp-rebase/remote.git
+          git push origin main
+          # Another clone pushes a commit to remote
+          git clone /tmp/gtp-rebase/remote.git /tmp/gtp-rebase/other
+          cd /tmp/gtp-rebase/other
+          git config user.email "other@example.com"
+          git config user.name "Other User"
+          echo remote > remote.txt
+          git add remote.txt
+          git commit -m "remote commit"
+          git push origin main
+          # Local makes a non-conflicting commit
+          cd /tmp/gtp-rebase/work
+          echo local > local.txt
+          git add local.txt
+          git commit -m "local commit"
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-rebase/work
+          tries: "3"
+      - name: Assert remote contains both commits
+        run: |
+          LOG="$(git --git-dir=/tmp/gtp-rebase/remote.git log --format=%s refs/heads/main)"
+          echo "remote log:"
+          echo "$LOG"
+          echo "$LOG" | grep -qx "local commit" || { echo "FAIL: local commit missing"; exit 1; }
+          echo "$LOG" | grep -qx "remote commit" || { echo "FAIL: remote commit missing"; exit 1; }
+          HEAD_MSG="$(echo "$LOG" | head -n1)"
+          if [ "$HEAD_MSG" != "local commit" ]; then
+            echo "FAIL: expected local commit rebased on top, got '$HEAD_MSG'"
+            exit 1
+          fi
+          echo "PASS"

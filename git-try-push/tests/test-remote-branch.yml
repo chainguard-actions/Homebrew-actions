@@ -1,0 +1,64 @@
+name: Test push to different remote branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local bare remote and clone
+        run: |
+          set -e
+          rm -rf /tmp/gtp-rb
+          mkdir -p /tmp/gtp-rb
+          cd /tmp/gtp-rb
+          git init --bare -b main remote.git
+          git init -b main work
+          cd work
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          echo one > file.txt
+          git add file.txt
+          git commit -m "initial"
+          git remote add origin /tmp/gtp-rb/remote.git
+          git push origin main
+          git checkout -b feature
+          echo feature >> file.txt
+          git commit -am "feature commit"
+          git rev-parse HEAD > /tmp/gtp-rb/expected
+          git rev-parse main > /tmp/gtp-rb/main-sha
+          git checkout main
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-rb/work
+          branch: feature
+          remote_branch: published
+          tries: "2"
+      - name: Assert remote 'published' branch has feature commit and main untouched
+        run: |
+          EXPECTED="$(cat /tmp/gtp-rb/expected)"
+          ACTUAL="$(git --git-dir=/tmp/gtp-rb/remote.git rev-parse refs/heads/published)"
+          echo "expected published: $EXPECTED"
+          echo "actual published: $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "FAIL: remote 'published' does not match feature commit"
+            exit 1
+          fi
+          MAIN_EXPECTED="$(cat /tmp/gtp-rb/main-sha)"
+          MAIN_ACTUAL="$(git --git-dir=/tmp/gtp-rb/remote.git rev-parse refs/heads/main)"
+          if [ "$MAIN_EXPECTED" != "$MAIN_ACTUAL" ]; then
+            echo "FAIL: remote main changed unexpectedly"
+            exit 1
+          fi
+          if git --git-dir=/tmp/gtp-rb/remote.git rev-parse --verify -q refs/heads/feature; then
+            echo "FAIL: remote 'feature' branch should not exist"
+            exit 1
+          fi
+          CURRENT="$(git -C /tmp/gtp-rb/work rev-parse --abbrev-ref HEAD)"
+          echo "current local branch: $CURRENT"
+          if [ "$CURRENT" != "main" ]; then
+            echo "FAIL: expected action to check out previous branch (main)"
+            exit 1
+          fi
+          echo "PASS"

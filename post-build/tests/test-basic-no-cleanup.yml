@@ -1,0 +1,60 @@
+name: Test post-build with bottles, no cleanup, no upload
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare bottles and logs directories
+        run: |
+          B="$RUNNER_TEMP/bottles"
+          L="$RUNNER_TEMP/logs"
+          rm -rf "$B" "$L"
+          mkdir -p "$B/failed" "$B/logs" "$B/home" "$B/artifact-cache" "$L"
+          echo '{}' > "$B/foo--1.0.x86_64_linux.bottle.json"
+          echo 'bottle' > "$B/foo--1.0.x86_64_linux.bottle.tar.gz"
+          echo '{}' > "$B/failed/bar--2.0.x86_64_linux.bottle.json"
+          echo 'baz' > "$B/tested-dependents-foo.txt"
+          echo 'log line' > "$L/test.log"
+          echo 'Steps summary' > "$B/steps_output.txt"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          bottles-directory: ${{ runner.temp }}/bottles
+          logs-directory: ${{ runner.temp }}/logs
+          runner: ubuntu-test
+          cleanup: "false"
+          upload-bottles: "false"
+      - name: Assert outcome and side effects
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          B="$RUNNER_TEMP/bottles"
+          echo "outcome: $OUTCOME"
+          ls -laR "$B" || true
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          # cleanup=false: the bottles directory and the built bottle must survive
+          if [ ! -f "$B/foo--1.0.x86_64_linux.bottle.json" ] || [ ! -f "$B/foo--1.0.x86_64_linux.bottle.tar.gz" ]; then
+            echo "FAIL: successful bottle files were removed although cleanup=false"
+            exit 1
+          fi
+          # If the 'Delete unneeded files' step ran, it must remove all unneeded entries consistently
+          if [ ! -d "$B/logs" ]; then
+            for p in failed home artifact-cache tested-dependents-foo.txt; do
+              if [ -e "$B/$p" ]; then
+                echo "FAIL: $p should have been deleted along with logs"
+                exit 1
+              fi
+            done
+            echo "Delete step ran and removed unneeded files"
+          fi
+          if [ "$OUTCOME" = "success" ] && [ -d "$B/logs" ]; then
+            echo "FAIL: action succeeded but unneeded files were not deleted"
+            exit 1
+          fi
+          echo "PASS"

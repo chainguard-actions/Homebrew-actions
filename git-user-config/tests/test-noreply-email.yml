@@ -1,0 +1,34 @@
+name: Test noreply email fallback for user without public email
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          username: ghost
+      - name: Assert noreply email format
+        env:
+          NAME: ${{ steps.action.outputs.name }}
+          EMAIL: ${{ steps.action.outputs.email }}
+        run: |
+          echo "name: $NAME"
+          echo "email: $EMAIL"
+          if [ -z "$NAME" ]; then
+            echo "FAIL: name is empty"
+            exit 1
+          fi
+          if [ "$EMAIL" != "10137+ghost@users.noreply.github.com" ]; then
+            echo "FAIL: expected '10137+ghost@users.noreply.github.com'"
+            exit 1
+          fi
+          GE="$(git config --global user.email)"
+          echo "git user.email: $GE"
+          if [ "$GE" != "$EMAIL" ]; then
+            echo "FAIL: git user.email mismatch"
+            exit 1
+          fi
+          echo "PASS"

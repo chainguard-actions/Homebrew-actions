@@ -1,0 +1,33 @@
+name: Test close-existing filtered by author with no matching issue
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          repository: Homebrew/actions
+          title: "actionchain-harness nonexistent author-filtered title 3d8b1c55-${{ github.run_id }}"
+          body: "unused body"
+          close-existing: "true"
+          close-from-author: BrewTestBot
+          close-comment: "should never be posted"
+      - name: Assert outcome is none
+        env:
+          OUTCOME: ${{ steps.action.outputs.outcome }}
+          NUMBER: ${{ steps.action.outputs.number }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "number: $NUMBER"
+          if [ "$OUTCOME" != "none" ]; then
+            echo "FAIL: expected outcome 'none'"
+            exit 1
+          fi
+          if [ -n "$NUMBER" ]; then
+            echo "FAIL: expected number to be unset"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,55 @@
+name: Test disabled packages from other taps are kept
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake brew, tap and Ruby
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-env.sh"
+      - name: Create tap fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p "$TAP_DIRECTORY/Formula"
+          printf '# foreign\n  disable! date: "2000-01-01", because: :unmaintained\n' > "$TAP_DIRECTORY/Formula/foreign.rb"
+          cat > "$FORMULA_JSON" <<EOF
+          {"formulae":[
+            {"name":"foreign","tap":"someone/else","disabled":true,"disable_date":"$DATE_13_MONTHS_AGO","ruby_source_path":"Formula/foreign.rb"}
+          ]}
+          EOF
+          git -C "$TAP_DIRECTORY" init -q
+          git -C "$TAP_DIRECTORY" add --all
+          git -C "$TAP_DIRECTORY" commit -q -m "Add fixtures"
+      - id: action
+        uses: .
+        # action.yml references its sibling setup-ruby as '$/setup-ruby', which act
+        # cannot resolve; that one step errors even though main.rb runs and sets outputs.
+        continue-on-error: true
+      - name: Assert action step ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert packages-removed is false
+        env:
+          ACTUAL: ${{ steps.action.outputs.packages-removed }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "false" ]; then
+            echo "FAIL: expected 'false'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert foreign formula kept
+        run: |
+          if [ ! -f "$TAP_DIRECTORY/Formula/foreign.rb" ]; then
+            echo "FAIL: foreign.rb should be kept"; exit 1
+          fi
+          echo "PASS"

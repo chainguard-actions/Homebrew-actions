@@ -1,0 +1,60 @@
+name: Test PR creation path with title, body and labels (stub gh CLI)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install stub gh CLI
+        run: |
+          mkdir -p /tmp/stubbin
+          cat > /tmp/stubbin/gh <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/gh-calls.log
+          if [ "$1" = "api" ]; then
+            echo '[[]]'
+            exit 0
+          fi
+          if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
+            printf '%s\n' "$@" > /tmp/gh-create-args.txt
+            echo "https://github.com/example/repo/pull/4242"
+            exit 0
+          fi
+          exit 1
+          EOF
+          chmod +x /tmp/stubbin/gh
+          echo "/tmp/stubbin" >> "$GITHUB_PATH"
+          if ! command -v jq >/dev/null 2>&1; then
+            (sudo apt-get update && sudo apt-get install -y jq) || (apt-get update && apt-get install -y jq)
+          fi
+      - id: action
+        uses: .
+        with:
+          head: feature/test-branch
+          base: main
+          repository: example/repo
+          title: My PR title
+          body: My PR body
+          labels: bug,enhancement
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: '$NUMBER' created: '$CREATED'"
+          cat /tmp/gh-calls.log
+          if [ "$NUMBER" != "4242" ]; then echo "FAIL: expected number 4242"; exit 1; fi
+          if [ "$CREATED" != "true" ]; then echo "FAIL: expected created=true"; exit 1; fi
+          echo "PASS"
+      - name: Assert gh calls
+        run: |
+          grep -q 'repos/example/repo/pulls' /tmp/gh-calls.log || { echo "FAIL: lookup endpoint"; exit 1; }
+          grep -q 'head=example:feature/test-branch' /tmp/gh-calls.log || { echo "FAIL: head filter"; exit 1; }
+          grep -q 'base=main' /tmp/gh-calls.log || { echo "FAIL: base filter"; exit 1; }
+          cat /tmp/gh-create-args.txt
+          for a in "--head" "feature/test-branch" "--base" "main" "--title" "My PR title" "--body" "My PR body" "--label" "bug,enhancement"; do
+            grep -qxF -- "$a" /tmp/gh-create-args.txt || { echo "FAIL: missing arg '$a'"; exit 1; }
+          done
+          if grep -qxF -- "--fill" /tmp/gh-create-args.txt; then echo "FAIL: --fill unexpected"; exit 1; fi
+          echo "PASS"

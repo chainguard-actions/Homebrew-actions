@@ -1,0 +1,67 @@
+name: Test staged files against unresolvable repository
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create a local repo with staged changes (add, modify, delete)
+        run: |
+          set -e
+          rm -rf "$RUNNER_TEMP/staged-repo"
+          mkdir -p "$RUNNER_TEMP/staged-repo"
+          cd "$RUNNER_TEMP/staged-repo"
+          git init -q
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          echo "one" > keep.txt
+          echo "two" > remove.txt
+          git add keep.txt remove.txt
+          git commit -q -m "initial"
+          echo "modified" > keep.txt
+          echo "new" > added.txt
+          git rm -q remove.txt
+          git add keep.txt added.txt
+          echo "staged:"; git diff --cached --name-only
+          if [ -z "$(git diff --cached --name-only)" ]; then
+            echo "FAIL: setup did not stage any files"
+            exit 1
+          fi
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          message: "test commit via API"
+          branch: act-harness-test-branch
+          token: ${{ github.token }}
+          directory: ${{ runner.temp }}/staged-repo
+          repository: actionchain-harness/does-not-exist
+      - name: Assert action ran and failed gracefully on unresolvable repo
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (repository does not exist)"
+          elif [ "$OUTCOME" = "success" ]; then
+            echo "FAIL: action unexpectedly succeeded pushing to a nonexistent repository"
+            exit 1
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+      - name: Assert local repo was not modified by the action
+        run: |
+          cd "$RUNNER_TEMP/staged-repo"
+          COUNT="$(git rev-list --count HEAD)"
+          echo "commit count: $COUNT"
+          if [ "$COUNT" != "1" ]; then
+            echo "FAIL: local repository history changed"
+            exit 1
+          fi
+          if [ -z "$(git diff --cached --name-only)" ]; then
+            echo "FAIL: staged changes were lost"
+            exit 1
+          fi
+          echo "PASS"

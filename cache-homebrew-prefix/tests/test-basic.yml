@@ -1,0 +1,106 @@
+name: Test basic install with workflow-key
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake Homebrew
+        id: setup
+        run: |
+          # The act image may lack Ruby and apt mirrors are unreachable, so
+          # never fall back to apt-get: if Ruby is missing, provide an offline
+          # shell stand-in that mimics the two Ruby invocations used here
+          # (JSON-wrapping the fake API payload, and version-hash.rb).
+          if ! command -v ruby >/dev/null 2>&1; then
+            shim="${RUNNER_TEMP:-/tmp}/ruby-shim"
+            mkdir -p "$shim"
+            cat > "$shim/ruby" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = "-rjson" ]; then
+            for last in "$@"; do :; done
+            esc="$(printf '%s' "$last" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+            printf '{"payload":"%s"}\n' "$esc"
+            exit 0
+          fi
+          case "$1" in
+            *version-hash.rb) shift ;;
+            *) echo "ruby shim: unsupported invocation: $*" >&2; exit 1 ;;
+          esac
+          lines=""
+          for p in $(printf '%s\n' "$@" | sort -u); do
+            case "$p" in
+              hello) l="hello 2.12 0" ;;
+              jq) l="jq 1.7.1 1" ;;
+              *) echo "::error::Version hash missing $p" >&2; exit 1 ;;
+            esac
+            lines="${lines}${l}
+          "
+          done
+          printf '%s' "$lines" | sha256sum | cut -d' ' -f1
+          EOF
+            sed -i 's/^          //' "$shim/ruby"
+            chmod +x "$shim/ruby"
+            export PATH="$shim:$PATH"
+            echo "Using offline ruby shim: $(command -v ruby)"
+          fi
+          bash tests/fixtures/setup-fake-brew.sh
+      - id: action
+        uses: .
+        with:
+          install: hello
+          workflow-key: "my workflow! ${{ steps.setup.outputs.suffix }}"
+      - name: Assert prefix output
+        env:
+          ACTUAL: ${{ steps.action.outputs.prefix }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "$FAKE_BREW_ROOT/prefix" ]; then
+            echo "FAIL: expected '$FAKE_BREW_ROOT/prefix'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert cache-prefix output (sanitized workflow key)
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-prefix }}
+          SUFFIX: ${{ steps.setup.outputs.suffix }}
+        run: |
+          echo "actual: $ACTUAL"
+          arch="$(uname -m)"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            if [ -r /etc/os-release ]; then
+              base="$( . /etc/os-release; echo "${ID:-linux}-${VERSION_ID:-unknown}")"
+            else
+              base="linux-unknown"
+            fi
+          else
+            base="${RUNNER_OS}"
+          fi
+          expected="${base}-${arch}-my-workflow-${SUFFIX}"
+          echo "expected: $expected"
+          if [ "$ACTUAL" != "$expected" ]; then
+            echo "FAIL: cache-prefix mismatch"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert cache-key output
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-key }}
+        run: |
+          expected="$(printf 'hello 2.12 0\n' | sha256sum | cut -d' ' -f1)"
+          echo "actual: $ACTUAL"
+          echo "expected: $expected"
+          if [ "$ACTUAL" != "$expected" ]; then
+            echo "FAIL: cache-key mismatch"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert brew install and upgrade were called
+        run: |
+          cat "$FAKE_BREW_ROOT/calls.log"
+          grep -qx "install --formula hello" "$FAKE_BREW_ROOT/calls.log" || { echo "FAIL: install not called"; exit 1; }
+          grep -qx "upgrade --formula hello" "$FAKE_BREW_ROOT/calls.log" || { echo "FAIL: upgrade not called"; exit 1; }
+          grep -qx "hello" "$FAKE_BREW_ROOT/installed.txt" || { echo "FAIL: hello not installed"; exit 1; }
+          if grep -q "^test-bot" "$FAKE_BREW_ROOT/calls.log"; then echo "FAIL: cleanup should not run"; exit 1; fi
+          echo "PASS"

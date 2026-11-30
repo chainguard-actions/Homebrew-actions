@@ -1,0 +1,54 @@
+name: Test force push without lease
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up diverged local and remote
+        run: |
+          set -e
+          rm -rf /tmp/gtp-force
+          mkdir -p /tmp/gtp-force
+          cd /tmp/gtp-force
+          git init --bare -b main remote.git
+          git init -b main work
+          cd work
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          echo base > file.txt
+          git add file.txt
+          git commit -m "initial"
+          git remote add origin /tmp/gtp-force/remote.git
+          git push origin main
+          echo remote-change >> file.txt
+          git commit -am "remote only"
+          git push origin main
+          # Rewrite local history so it diverges (conflicting) from remote
+          git reset --hard HEAD~1
+          echo local-change >> file.txt
+          git commit -am "local rewrite"
+          git rev-parse HEAD > /tmp/gtp-force/expected
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-force/work
+          force: "true"
+          no_lease: "true"
+          tries: "2"
+      - name: Assert remote was overwritten with local commit
+        run: |
+          EXPECTED="$(cat /tmp/gtp-force/expected)"
+          ACTUAL="$(git --git-dir=/tmp/gtp-force/remote.git rev-parse refs/heads/main)"
+          echo "expected: $EXPECTED"
+          echo "actual: $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "FAIL: force push did not overwrite remote"
+            exit 1
+          fi
+          if git --git-dir=/tmp/gtp-force/remote.git log --format=%s refs/heads/main | grep -qx "remote only"; then
+            echo "FAIL: 'remote only' commit should be gone"
+            exit 1
+          fi
+          echo "PASS"

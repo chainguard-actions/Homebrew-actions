@@ -1,0 +1,41 @@
+name: Test with labels and reviewers (nonexistent repository)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          repository: actionchain-harness/this-repo-does-not-exist-xyz
+          head: feature-branch
+          base: main
+          title: Test PR with labels
+          labels: bug,enhancement
+          reviewers: octocat
+      - name: Assert action failed gracefully on nonexistent repo
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "number: $NUMBER"
+          if [ "$OUTCOME" = "success" ]; then
+            if ! echo "$NUMBER" | grep -qE '^[0-9]+$'; then
+              echo "FAIL: action succeeded but number output is not numeric"
+              exit 1
+            fi
+            echo "PASS: created PR #$NUMBER"
+          elif [ "$OUTCOME" = "failure" ]; then
+            if [ -n "$NUMBER" ]; then
+              echo "FAIL: action failed but still set number output"
+              exit 1
+            fi
+            echo "PASS: action failed gracefully (repository not resolvable)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

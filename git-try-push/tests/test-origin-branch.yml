@@ -1,0 +1,74 @@
+name: Test rebase on custom origin_branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up remote with feature and main branches
+        run: |
+          set -e
+          rm -rf /tmp/gtp-origin
+          mkdir -p /tmp/gtp-origin
+          cd /tmp/gtp-origin
+          git init --bare -b main remote.git
+          git init -b main work
+          cd work
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          echo base > base.txt
+          git add base.txt
+          git commit -m "initial"
+          git remote add origin /tmp/gtp-origin/remote.git
+          git push origin main
+          git checkout -b feature
+          git push origin feature
+          # Another clone advances remote feature, then main beyond feature
+          git clone /tmp/gtp-origin/remote.git /tmp/gtp-origin/other
+          cd /tmp/gtp-origin/other
+          git config user.email "other@example.com"
+          git config user.name "Other User"
+          git checkout feature
+          echo remote > remote.txt
+          git add remote.txt
+          git commit -m "remote commit"
+          git push origin feature
+          git checkout main
+          git reset --hard feature
+          echo main > main.txt
+          git add main.txt
+          git commit -m "main commit"
+          git push origin main
+          # Local makes a non-conflicting commit on feature (behind remote)
+          cd /tmp/gtp-origin/work
+          echo local > local.txt
+          git add local.txt
+          git commit -m "local commit"
+          git checkout main
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-origin/work
+          branch: feature
+          origin_branch: main
+          tries: "3"
+      - name: Assert remote feature was rebased on origin_branch (main)
+        run: |
+          LOG="$(git --git-dir=/tmp/gtp-origin/remote.git log --format=%s refs/heads/feature)"
+          echo "remote feature log:"
+          echo "$LOG"
+          echo "$LOG" | grep -qx "local commit" || { echo "FAIL: local commit missing"; exit 1; }
+          echo "$LOG" | grep -qx "remote commit" || { echo "FAIL: remote commit missing"; exit 1; }
+          echo "$LOG" | grep -qx "main commit" || { echo "FAIL: main commit missing (origin_branch not used)"; exit 1; }
+          HEAD_MSG="$(echo "$LOG" | head -n1)"
+          if [ "$HEAD_MSG" != "local commit" ]; then
+            echo "FAIL: expected local commit on top, got '$HEAD_MSG'"
+            exit 1
+          fi
+          MAIN_LOG="$(git --git-dir=/tmp/gtp-origin/remote.git log --format=%s refs/heads/main)"
+          if echo "$MAIN_LOG" | grep -qx "local commit"; then
+            echo "FAIL: remote main should not contain local commit"
+            exit 1
+          fi
+          echo "PASS"

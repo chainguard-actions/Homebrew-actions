@@ -1,0 +1,59 @@
+name: Test PR creation using body-file and --fill (stub gh CLI)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install stub gh CLI and body file
+        run: |
+          mkdir -p /tmp/stubbin
+          cat > /tmp/stubbin/gh <<'EOF'
+          #!/bin/bash
+          echo "$*" >> /tmp/gh-calls.log
+          if [ "$1" = "api" ]; then
+            echo '[[]]'
+            exit 0
+          fi
+          if [ "$1" = "pr" ] && [ "$2" = "create" ]; then
+            printf '%s\n' "$@" > /tmp/gh-create-args.txt
+            echo "https://github.com/example/repo/pull/77"
+            exit 0
+          fi
+          exit 1
+          EOF
+          chmod +x /tmp/stubbin/gh
+          echo "/tmp/stubbin" >> "$GITHUB_PATH"
+          printf 'Body from file\n' > /tmp/pr-body.md
+          if ! command -v jq >/dev/null 2>&1; then
+            (sudo apt-get update && sudo apt-get install -y jq) || (apt-get update && apt-get install -y jq)
+          fi
+      - id: action
+        uses: .
+        with:
+          head: feature/body-file
+          repository: example/repo
+          body: ignored body
+          body-file: /tmp/pr-body.md
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: '$NUMBER' created: '$CREATED'"
+          cat /tmp/gh-calls.log
+          if [ "$NUMBER" != "77" ]; then echo "FAIL: expected number 77"; exit 1; fi
+          if [ "$CREATED" != "true" ]; then echo "FAIL: expected created=true"; exit 1; fi
+          echo "PASS"
+      - name: Assert gh create args
+        run: |
+          cat /tmp/gh-create-args.txt
+          for a in "--head" "feature/body-file" "--fill" "--body-file" "/tmp/pr-body.md"; do
+            grep -qxF -- "$a" /tmp/gh-create-args.txt || { echo "FAIL: missing arg '$a'"; exit 1; }
+          done
+          for a in "--body" "--base" "--title" "--label"; do
+            if grep -qxF -- "$a" /tmp/gh-create-args.txt; then echo "FAIL: unexpected arg '$a'"; exit 1; fi
+          done
+          if grep -q 'base=' /tmp/gh-calls.log; then echo "FAIL: unexpected base filter"; exit 1; fi
+          echo "PASS"

@@ -1,0 +1,32 @@
+name: Test core/cask auto when not tapped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          core: auto
+          cask: auto
+      - name: Assert core/cask taps were not cloned
+        env:
+          GEMS_HASH: ${{ steps.action.outputs.gems-hash }}
+        run: |
+          echo "gems-hash: $GEMS_HASH"
+          if ! echo "$GEMS_HASH" | grep -qE '^[0-9a-f]{64}$'; then
+            echo "FAIL: invalid gems-hash"
+            exit 1
+          fi
+          BREW="$(command -v brew || echo /home/linuxbrew/.linuxbrew/bin/brew)"
+          REPO="$("$BREW" --repo)"
+          for t in core cask; do
+            D="$REPO/Library/Taps/homebrew/homebrew-$t"
+            if [ -d "$D/.git" ]; then
+              echo "FAIL: $D was cloned although '$t: auto' and not previously tapped"
+              exit 1
+            fi
+          done
+          echo "PASS"

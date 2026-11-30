@@ -1,0 +1,30 @@
+name: Test empty result file is left untouched
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure deprecate-master.sh helper exists next to action
+        run: |
+          if [ ! -e "$GITHUB_WORKSPACE/../deprecate-master.sh" ]; then
+            printf '#!/bin/sh\nexit 0\n' > "$GITHUB_WORKSPACE/../deprecate-master.sh" || true
+            chmod +x "$GITHUB_WORKSPACE/../deprecate-master.sh" || true
+          fi
+      - name: Create empty result file
+        run: |
+          mkdir -p /tmp/empty-workdir
+          : > /tmp/empty-workdir/empty.txt
+      - id: action
+        uses: .
+        with:
+          workdir: /tmp/empty-workdir
+          result_path: empty.txt
+      - name: Assert empty file still exists (early exit)
+        run: |
+          if [ ! -e /tmp/empty-workdir/empty.txt ]; then
+            echo "FAIL: empty file should not have been removed"
+            exit 1
+          fi
+          echo "PASS"

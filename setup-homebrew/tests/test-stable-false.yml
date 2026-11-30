@@ -1,0 +1,39 @@
+name: Test stable false (track main)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          stable: "false"
+      - name: Assert gems outputs set
+        env:
+          GEMS_PATH: ${{ steps.action.outputs.gems-path }}
+          GEMS_HASH: ${{ steps.action.outputs.gems-hash }}
+        run: |
+          echo "gems-path: $GEMS_PATH"
+          echo "gems-hash: $GEMS_HASH"
+          if [ -z "$GEMS_PATH" ] || ! echo "$GEMS_HASH" | grep -qE '^[0-9a-f]{64}$'; then
+            echo "FAIL: gems outputs missing or invalid"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert not in stable mode
+        run: |
+          echo "HOMEBREW_UPDATE_TO_TAG: '${HOMEBREW_UPDATE_TO_TAG:-}'"
+          if [ -n "${HOMEBREW_UPDATE_TO_TAG:-}" ]; then
+            echo "FAIL: HOMEBREW_UPDATE_TO_TAG should not be set when stable=false"
+            exit 1
+          fi
+          BREW="$(command -v brew || echo /home/linuxbrew/.linuxbrew/bin/brew)"
+          BRANCH="$(git -C "$("$BREW" --repo)" symbolic-ref --short HEAD)"
+          echo "brew repo branch: $BRANCH"
+          if [ "$BRANCH" != "main" ]; then
+            echo "FAIL: expected brew repo on 'main' branch"
+            exit 1
+          fi
+          echo "PASS"

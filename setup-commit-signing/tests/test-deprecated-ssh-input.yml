@@ -1,0 +1,49 @@
+name: Test deprecated ssh input has no effect
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Provide deprecate-master.sh helper expected next to the action
+        run: |
+          f="$GITHUB_WORKSPACE/../deprecate-master.sh"
+          if [ ! -e "$f" ]; then
+            printf '#!/bin/bash\necho "deprecate-master stub: $*"\n' > "$f"
+            chmod +x "$f"
+          fi
+      - name: Configure git identity and generate RSA signing key
+        id: key
+        run: |
+          git config --global user.email "rsa-signer@example.com"
+          git config --global user.name "RSA Signer"
+          tmp="$(mktemp -d)"
+          ssh-keygen -q -t rsa -b 3072 -N "" -C "test" -f "$tmp/id"
+          echo "pubkey=$(cut -d' ' -f1,2 "$tmp/id.pub")" >> "$GITHUB_OUTPUT"
+          {
+            echo "private<<KEYEOF"
+            cat "$tmp/id"
+            echo "KEYEOF"
+          } >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          signing_key: ${{ steps.key.outputs.private }}
+          ssh: "true"
+      - name: Assert SSH signing still configured
+        env:
+          PUBKEY: ${{ steps.key.outputs.pubkey }}
+        run: |
+          fmt="$(git config --global gpg.format)"
+          skey="$(git config --global user.signingkey)"
+          echo "gpg.format=$fmt signingkey=$skey"
+          [ "$fmt" = "ssh" ] || { echo "FAIL: gpg.format"; exit 1; }
+          # signingkey is the full public key line (may include a trailing comment)
+          skey_norm="$(echo "$skey" | cut -d' ' -f1,2)"
+          [ "$skey_norm" = "$PUBKEY" ] || { echo "FAIL: signingkey mismatch"; exit 1; }
+          grep -qF "rsa-signer@example.com ${PUBKEY}" ~/.ssh/allowed_signers || { echo "FAIL: allowed_signers"; exit 1; }
+          d="$(mktemp -d)"; cd "$d"; git init -q
+          git commit -q --allow-empty -m "signed"
+          git verify-commit HEAD || { echo "FAIL: verify"; exit 1; }
+          echo "PASS"

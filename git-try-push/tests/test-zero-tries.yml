@@ -1,0 +1,50 @@
+name: Test zero tries does not push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local bare remote and clone
+        run: |
+          set -e
+          rm -rf /tmp/gtp-zero
+          mkdir -p /tmp/gtp-zero
+          cd /tmp/gtp-zero
+          git init --bare -b main remote.git
+          git init -b main work
+          cd work
+          git config user.email "test@example.com"
+          git config user.name "Test User"
+          echo one > file.txt
+          git add file.txt
+          git commit -m "initial"
+          git remote add origin /tmp/gtp-zero/remote.git
+          git push origin main
+          git rev-parse HEAD > /tmp/gtp-zero/remote-sha
+          echo two >> file.txt
+          git commit -am "unpushed"
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-zero/work
+          tries: "0"
+          token: dummy-token-for-extraheader
+      - name: Assert remote unchanged and token header configured
+        run: |
+          EXPECTED="$(cat /tmp/gtp-zero/remote-sha)"
+          ACTUAL="$(git --git-dir=/tmp/gtp-zero/remote.git rev-parse refs/heads/main)"
+          echo "expected: $EXPECTED"
+          echo "actual: $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "FAIL: remote should not have been pushed with tries=0"
+            exit 1
+          fi
+          HEADER="$(git -C /tmp/gtp-zero/work config --local --get http.https://github.com/.extraheader || true)"
+          EXPECTED_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:dummy-token-for-extraheader' | base64 -w0)"
+          if [ "$HEADER" != "$EXPECTED_HEADER" ]; then
+            echo "FAIL: extraheader not configured as expected"
+            exit 1
+          fi
+          echo "PASS"

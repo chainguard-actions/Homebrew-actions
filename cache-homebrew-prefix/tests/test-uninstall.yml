@@ -1,0 +1,30 @@
+name: Test uninstall of existing formulae
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake Homebrew with a preinstalled formula
+        id: setup
+        run: bash tests/fixtures/setup-fake-brew.sh wget
+      - id: action
+        uses: .
+        with:
+          install: hello
+          uninstall: "true"
+          workflow-key: "uninstall-${{ steps.setup.outputs.suffix }}"
+      - name: Assert cleanup ran and hello installed
+        env:
+          KEY: ${{ steps.action.outputs.cache-key }}
+        run: |
+          cat "$FAKE_BREW_ROOT/calls.log"
+          grep -qx "test-bot --only-cleanup-before" "$FAKE_BREW_ROOT/calls.log" || { echo "FAIL: test-bot cleanup not called"; exit 1; }
+          grep -qx "install --formula hello" "$FAKE_BREW_ROOT/calls.log" || { echo "FAIL: install not called"; exit 1; }
+          if grep -qx "wget" "$FAKE_BREW_ROOT/installed.txt"; then echo "FAIL: wget should be removed"; exit 1; fi
+          grep -qx "hello" "$FAKE_BREW_ROOT/installed.txt" || { echo "FAIL: hello not installed"; exit 1; }
+          expected="$(printf 'hello 2.12 0\n' | sha256sum | cut -d' ' -f1)"
+          echo "cache-key: $KEY"
+          if [ "$KEY" != "$expected" ]; then echo "FAIL: cache-key mismatch"; exit 1; fi
+          echo "PASS"

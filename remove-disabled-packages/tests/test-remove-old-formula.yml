@@ -1,0 +1,85 @@
+name: Test removing formula disabled over a year ago
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake brew, tap and Ruby
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-env.sh"
+      - name: Create tap fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p "$TAP_DIRECTORY/Formula"
+          printf '# old\n  disable! date: "2000-01-01", because: :unmaintained\n' > "$TAP_DIRECTORY/Formula/old.rb"
+          printf '# recent\n  disable! date: "2000-01-01", because: :unmaintained\n' > "$TAP_DIRECTORY/Formula/recent.rb"
+          printf '# plain\n' > "$TAP_DIRECTORY/Formula/plain.rb"
+          cat > "$FORMULA_JSON" <<EOF
+          {"formulae":[
+            {"name":"old","tap":"$TAP_NAME","disabled":true,"disable_date":"$DATE_13_MONTHS_AGO","ruby_source_path":"Formula/old.rb"},
+            {"name":"recent","tap":"$TAP_NAME","disabled":true,"disable_date":"$DATE_2_MONTHS_AGO","ruby_source_path":"Formula/recent.rb"}
+          ]}
+          EOF
+          cat "$FORMULA_JSON"
+          git -C "$TAP_DIRECTORY" init -q
+          git -C "$TAP_DIRECTORY" add --all
+          git -C "$TAP_DIRECTORY" commit -q -m "Add fixtures"
+      - id: action
+        uses: .
+        # action.yml references its sibling setup-ruby as '$/setup-ruby', which act
+        # cannot resolve; that one step errors even though main.rb runs and sets outputs.
+        continue-on-error: true
+      - name: Assert action step ran
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert packages-removed is true
+        env:
+          ACTUAL: ${{ steps.action.outputs.packages-removed }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "true" ]; then
+            echo "FAIL: expected 'true'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert partially-disabled-packages is empty
+        env:
+          ACTUAL: ${{ steps.action.outputs.partially-disabled-packages }}
+        run: |
+          echo "actual: '$ACTUAL'"
+          if [ -n "$ACTUAL" ]; then
+            echo "FAIL: expected empty"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert files and commits
+        run: |
+          set -u
+          cat "$BREW_LOG"
+          if [ -f "$TAP_DIRECTORY/Formula/old.rb" ]; then
+            echo "FAIL: old.rb should have been removed"; exit 1
+          fi
+          if [ ! -f "$TAP_DIRECTORY/Formula/recent.rb" ]; then
+            echo "FAIL: recent.rb should be kept"; exit 1
+          fi
+          if [ ! -f "$TAP_DIRECTORY/Formula/plain.rb" ]; then
+            echo "FAIL: plain.rb should be kept"; exit 1
+          fi
+          SUBJECTS="$(git -C "$TAP_DIRECTORY" log --format=%s)"
+          echo "$SUBJECTS"
+          if [ "$(echo "$SUBJECTS" | head -n1)" != "old: remove formula" ]; then
+            echo "FAIL: expected latest commit 'old: remove formula'"; exit 1
+          fi
+          if grep -q 'plain' "$BREW_LOG"; then
+            echo "FAIL: brew should not be asked about plain (no disable!)"; exit 1
+          fi
+          echo "PASS"
