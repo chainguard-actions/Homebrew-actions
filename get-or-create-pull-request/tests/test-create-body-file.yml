@@ -1,0 +1,43 @@
+name: Test creating a PR with a body file
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake gh
+        run: |
+          d=/tmp/fakegh
+          rm -rf "$d"; mkdir -p "$d/bin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-gh.sh" "$d/bin/gh"
+          chmod +x "$d/bin/gh"
+          echo '[[]]' > "$d/api_response.json"
+          echo 'https://github.com/octo-org/octo-repo/pull/5' > "$d/create_stdout"
+          echo "Body from file" > /tmp/pr-body.md
+          echo "$d/bin" >> "$GITHUB_PATH"
+          echo "FAKE_GH_DIR=$d" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          head: body-file-branch
+          repository: octo-org/octo-repo
+          read-token: read-tok
+          token: write-tok
+          body: ignored body
+          body-file: /tmp/pr-body.md
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: $NUMBER created: $CREATED"
+          log=/tmp/fakegh/calls.log
+          cat "$log"
+          if [ "$NUMBER" != "5" ]; then echo "FAIL: expected number 5"; exit 1; fi
+          if [ "$CREATED" != "true" ]; then echo "FAIL: expected created true"; exit 1; fi
+          grep -qx 'ARG:--fill' "$log" || { echo "FAIL: expected --fill"; exit 1; }
+          grep -qx 'ARG:--body-file' "$log" || { echo "FAIL: expected --body-file"; exit 1; }
+          grep -qx 'ARG:/tmp/pr-body.md' "$log" || { echo "FAIL: expected body file path"; exit 1; }
+          if grep -qx 'ARG:--body' "$log"; then echo "FAIL: --body should not be passed"; exit 1; fi
+          echo "PASS"

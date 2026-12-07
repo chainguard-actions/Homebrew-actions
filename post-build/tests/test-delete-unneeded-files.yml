@@ -1,0 +1,53 @@
+name: Test post-build deletes unneeded files
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare bottles and logs directories
+        run: |
+          B="$RUNNER_TEMP/bottles"
+          L="$RUNNER_TEMP/logs"
+          rm -rf "$B" "$L"
+          mkdir -p "$B/logs" "$B/home" "$B/failed" "$B/artifact-cache" "$L"
+          echo '{}' > "$B/foo--1.0.x86_64_linux.bottle.json"
+          echo 'bottle' > "$B/foo--1.0.x86_64_linux.bottle.tar.gz"
+          echo '{}' > "$B/failed/bar--1.0.json"
+          echo 'dep' > "$B/tested-dependents-linux.txt"
+          echo 'steps' > "$B/steps_output.txt"
+          echo 'log' > "$L/test.log"
+          echo "BOTTLES_DIR=$B" >> "$GITHUB_ENV"
+          echo "LOGS_DIR=$L" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          bottles-directory: ${{ env.BOTTLES_DIR }}
+          logs-directory: ${{ env.LOGS_DIR }}
+          runner: test-runner
+          cleanup: "false"
+          upload-bottles: "false"
+      - name: Assert unneeded files deleted and bottles kept
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          ls -la "$BOTTLES_DIR" || true
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          for d in logs home failed artifact-cache tested-dependents-linux.txt; do
+            if [ -e "$BOTTLES_DIR/$d" ]; then
+              echo "FAIL: $d should have been deleted"
+              exit 1
+            fi
+          done
+          if [ ! -f "$BOTTLES_DIR/foo--1.0.x86_64_linux.bottle.json" ] || \
+             [ ! -f "$BOTTLES_DIR/foo--1.0.x86_64_linux.bottle.tar.gz" ]; then
+            echo "FAIL: bottle files should be kept (cleanup=false)"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,28 @@
+name: Test missing result file is a no-op
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure result file absent
+        run: rm -f "$GITHUB_WORKSPACE/bottles/steps_output.txt"
+      - id: action
+        uses: .
+        with:
+          step_name: 'Missing File Heading'
+      - name: Assert action succeeded without output
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ]; then
+            echo "FAIL: expected success"
+            exit 1
+          fi
+          if [ -f "$GITHUB_STEP_SUMMARY" ] && grep -q 'Missing File Heading' "$GITHUB_STEP_SUMMARY"; then
+            echo "FAIL: heading should not be written when result is missing"
+            exit 1
+          fi
+          echo "PASS"

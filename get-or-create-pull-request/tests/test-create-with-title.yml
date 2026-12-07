@@ -1,0 +1,48 @@
+name: Test creating a PR with title, body and labels
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake gh
+        run: |
+          d=/tmp/fakegh
+          rm -rf "$d"; mkdir -p "$d/bin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-gh.sh" "$d/bin/gh"
+          chmod +x "$d/bin/gh"
+          echo '[[]]' > "$d/api_response.json"
+          echo 'https://github.com/octo-org/octo-repo/pull/77' > "$d/create_stdout"
+          echo "$d/bin" >> "$GITHUB_PATH"
+          echo "FAKE_GH_DIR=$d" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          head: feature-x
+          base: main
+          repository: octo-org/octo-repo
+          read-token: read-tok
+          token: write-tok
+          title: My PR title
+          body: My PR body
+          labels: bug,enhancement
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: $NUMBER created: $CREATED"
+          log=/tmp/fakegh/calls.log
+          cat "$log"
+          if [ "$NUMBER" != "77" ]; then echo "FAIL: expected number 77"; exit 1; fi
+          if [ "$CREATED" != "true" ]; then echo "FAIL: expected created true"; exit 1; fi
+          grep -qx 'GH_TOKEN=write-tok' "$log" || { echo "FAIL: create should use token"; exit 1; }
+          grep -qx 'GH_TOKEN=read-tok' "$log" || { echo "FAIL: lookup should use read-token"; exit 1; }
+          for a in 'ARG:create' 'ARG:--head' 'ARG:feature-x' 'ARG:--base' 'ARG:main' \
+                   'ARG:--title' 'ARG:My PR title' 'ARG:--body' 'ARG:My PR body' \
+                   'ARG:--label' 'ARG:bug,enhancement'; do
+            grep -qxF "$a" "$log" || { echo "FAIL: missing '$a'"; exit 1; }
+          done
+          if grep -qx 'ARG:--fill' "$log"; then echo "FAIL: --fill unexpected"; exit 1; fi
+          echo "PASS"

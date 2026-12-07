@@ -1,0 +1,27 @@
+name: Test token configures git auth header
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+      - name: Assert git extraheader configured
+        env:
+          GEMS_HASH: ${{ steps.action.outputs.gems-hash }}
+          SERVER_URL: ${{ github.server_url }}
+        run: |
+          echo "gems-hash: $GEMS_HASH"
+          if [ -z "$GEMS_HASH" ]; then
+            echo "FAIL: expected gems-hash output"
+            exit 1
+          fi
+          HEADER="$(git config --global --get "http.${SERVER_URL}/.extraheader" || true)"
+          case "$HEADER" in
+            "Authorization: basic "?*) echo "PASS: extraheader configured" ;;
+            *) echo "FAIL: expected Authorization extraheader for ${SERVER_URL}"; exit 1 ;;
+          esac

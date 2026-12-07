@@ -1,0 +1,71 @@
+name: Test bundle install runs when Gemfile present
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create fake brew, ruby, bundle and Gemfile
+        run: |
+          set -e
+          FAKE=/tmp/fakebrew-bundle
+          rm -rf "$FAKE"
+          mkdir -p "$FAKE/bin" "$FAKE/prefix/ruby/bin" "$FAKE/repo"
+          printf '#!/bin/sh\nprintf "3.3.6"\n' > "$FAKE/prefix/ruby/bin/ruby"
+          chmod +x "$FAKE/prefix/ruby/bin/ruby"
+          # fake bundle lives next to ruby (added to PATH by the action)
+          cat > "$FAKE/prefix/ruby/bin/bundle" <<EOF
+          #!/bin/bash
+          echo "bundle \$* (pwd=\$(pwd))" >> "$FAKE/bundle.log"
+          case "\$1" in
+            check) exit 1 ;;
+            install) exit 0 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+          chmod +x "$FAKE/prefix/ruby/bin/bundle"
+          cat > "$FAKE/bin/brew" <<EOF
+          #!/bin/bash
+          case "\$1" in
+            --prefix) echo "$FAKE/prefix/\${2:-}" ;;
+            --repository) echo "$FAKE/repo" ;;
+            *) exit 0 ;;
+          esac
+          EOF
+          chmod +x "$FAKE/bin/brew"
+          echo "$FAKE/bin" >> "$GITHUB_PATH"
+          rm -rf "$GITHUB_WORKSPACE/.test-gemfile"
+          mkdir -p "$GITHUB_WORKSPACE/.test-gemfile"
+          echo 'source "https://rubygems.org"' > "$GITHUB_WORKSPACE/.test-gemfile/Gemfile"
+      # act cannot parse the action's (skipped) `uses: $/setup-homebrew` step and
+      # marks the composite as failed AFTER all real steps ran and outputs were set.
+      # Tolerate that and assert strictly on outputs/side effects instead.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          working-directory: .test-gemfile
+      - name: Assert bundle check then install were run in working directory
+        env:
+          RUBY_VERSION_OUT: ${{ steps.action.outputs.ruby-version }}
+        run: |
+          FAKE=/tmp/fakebrew-bundle
+          echo "ruby-version: $RUBY_VERSION_OUT"
+          echo "bundle log:"; cat "$FAKE/bundle.log" || true
+          if [ "$RUBY_VERSION_OUT" != "3.3.6" ]; then
+            echo "FAIL: unexpected ruby-version"; exit 1
+          fi
+          if ! grep -q "^bundle check" "$FAKE/bundle.log"; then
+            echo "FAIL: bundle check not run"; exit 1
+          fi
+          if ! grep -q "^bundle install --jobs 4 --retry 3" "$FAKE/bundle.log"; then
+            echo "FAIL: bundle install not run"; exit 1
+          fi
+          if ! grep -q "pwd=.*/.test-gemfile)" "$FAKE/bundle.log"; then
+            echo "FAIL: bundle not run in working-directory"; exit 1
+          fi
+          if grep -q "^bundle config" "$FAKE/bundle.log"; then
+            echo "FAIL: bundle config should not run without bundler-cache"; exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,50 @@
+name: Test post-build with empty bottles directory
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare empty directories
+        run: |
+          B="$RUNNER_TEMP/empty-bottles"
+          L="$RUNNER_TEMP/empty-logs"
+          rm -rf "$B" "$L"
+          mkdir -p "$B" "$L"
+          echo 'keep' > "$B/README.txt"
+          echo 'log' > "$L/test.log"
+          echo "BOTTLES_DIR=$B" >> "$GITHUB_ENV"
+          echo "LOGS_DIR=$L" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          bottles-directory: ${{ env.BOTTLES_DIR }}
+          logs-directory: ${{ env.LOGS_DIR }}
+          runner: empty-runner
+          cleanup: "false"
+          upload-bottles: "true"
+      - name: Assert directory left intact without cleanup
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          ls -la "$BOTTLES_DIR" || true
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi
+          if [ ! -d "$BOTTLES_DIR" ]; then
+            echo "FAIL: bottles directory removed although cleanup=false"
+            exit 1
+          fi
+          if [ ! -f "$BOTTLES_DIR/README.txt" ]; then
+            echo "FAIL: unrelated file should not be deleted"
+            exit 1
+          fi
+          if [ ! -f "$LOGS_DIR/test.log" ]; then
+            echo "FAIL: logs directory should be untouched"
+            exit 1
+          fi
+          echo "PASS"

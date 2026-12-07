@@ -1,0 +1,44 @@
+name: Test formulae and casks bumped together
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure sibling deprecate-master.sh exists
+        run: |
+          p="$GITHUB_WORKSPACE/../deprecate-master.sh"
+          if [ ! -f "$p" ]; then
+            printf '#!/bin/bash\necho "deprecate-master stub: $*"\n' > "$p"
+            chmod +x "$p"
+          fi
+      - name: Install fake brew that records invocations
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/brew" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> "$RUNNER_TEMP/brew-calls.log"
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/brew"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          formulae: jq
+          casks: firefox iterm2
+          fork: 'false'
+      - name: Assert brew invocations
+        run: |
+          echo "calls:"; cat "$RUNNER_TEMP/brew-calls.log"
+          expected="$(printf '%s\n%s' \
+            'bump --no-fork --open-pr --formulae jq' \
+            'bump --no-fork --open-pr --casks firefox iterm2')"
+          actual="$(cat "$RUNNER_TEMP/brew-calls.log")"
+          if [ "$actual" != "$expected" ]; then
+            echo "FAIL: expected:"
+            echo "$expected"
+            exit 1
+          fi
+          echo "PASS"

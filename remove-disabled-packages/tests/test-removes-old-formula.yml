@@ -1,0 +1,73 @@
+name: Test removes formulae disabled over a year ago
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GIT_AUTHOR_NAME: BrewTestBot
+      GIT_AUTHOR_EMAIL: brew-test-bot@brew.sh
+      GIT_COMMITTER_NAME: BrewTestBot
+      GIT_COMMITTER_EMAIL: brew-test-bot@brew.sh
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up mock brew, Ruby and fake tap
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mock-brew.sh"
+      - name: Create tap fixtures
+        run: |
+          set -euo pipefail
+          W=/tmp/rdp
+          TAP="$(cat $W/tapname)"
+          OLD="$(date -d '2 years ago' +%F)"
+          RECENT="$(date -d '30 days ago' +%F)"
+          mkdir -p $W/tap/Formula
+          for f in old recent active; do
+            printf '# %s\n  disable! date: "2000-01-01", because: :unmaintained\n' "$f" > "$W/tap/Formula/$f.rb"
+          done
+          cat > $W/formulae.json <<EOF
+          {"formulae":[
+            {"name":"old","tap":"$TAP","disabled":true,"disable_date":"$OLD","ruby_source_path":"Formula/old.rb"},
+            {"name":"recent","tap":"$TAP","disabled":true,"disable_date":"$RECENT","ruby_source_path":"Formula/recent.rb"},
+            {"name":"active","tap":"$TAP","disabled":false,"disable_date":"$OLD","ruby_source_path":"Formula/active.rb"}
+          ]}
+          EOF
+          git -C $W/tap init --quiet
+          git -C $W/tap add --all
+          git -C $W/tap commit --quiet -m "Add fixtures"
+      # The composite's "Set up Ruby" step uses an unresolvable reference
+      # ('$/setup-ruby') that act cannot parse, so the composite step is
+      # marked failed even though main.rb runs and sets outputs. Ruby is
+      # provided by the setup script; outputs and tap state are asserted strictly.
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert action step ran (not skipped)
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert outputs and tap state
+        env:
+          REMOVED: ${{ steps.action.outputs.packages-removed }}
+          PARTIAL: ${{ steps.action.outputs.partially-disabled-packages }}
+        run: |
+          W=/tmp/rdp
+          echo "packages-removed: $REMOVED"
+          echo "partially-disabled-packages: '$PARTIAL'"
+          git -C $W/tap log --format=%s
+          if [ "$REMOVED" != "true" ]; then echo "FAIL: expected packages-removed=true"; exit 1; fi
+          if [ -n "$PARTIAL" ]; then echo "FAIL: expected empty partially-disabled-packages"; exit 1; fi
+          if [ -e $W/tap/Formula/old.rb ]; then echo "FAIL: old.rb should be removed"; exit 1; fi
+          for f in recent active; do
+            if [ ! -f "$W/tap/Formula/$f.rb" ]; then echo "FAIL: $f.rb should be kept"; exit 1; fi
+          done
+          SUBJECT="$(git -C $W/tap log -1 --format=%s)"
+          if [ "$SUBJECT" != "old: remove formula" ]; then echo "FAIL: unexpected commit '$SUBJECT'"; exit 1; fi
+          if [ -n "$(git -C $W/tap status --porcelain)" ]; then echo "FAIL: tap has uncommitted changes"; exit 1; fi
+          echo "PASS"

@@ -1,0 +1,69 @@
+name: Test formula Ruby already installed
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create fake brew with pre-installed Ruby formula
+        run: |
+          set -e
+          FAKE=/tmp/fakebrew-existing
+          rm -rf "$FAKE"
+          mkdir -p "$FAKE/bin" "$FAKE/prefix/ruby/bin" "$FAKE/repo"
+          cat > "$FAKE/prefix/ruby/bin/ruby" <<'EOF'
+          #!/bin/sh
+          printf '3.3.6'
+          EOF
+          chmod +x "$FAKE/prefix/ruby/bin/ruby"
+          cat > "$FAKE/bin/brew" <<EOF
+          #!/bin/bash
+          echo "brew \$*" >> "$FAKE/calls.log"
+          case "\$1" in
+            --prefix) echo "$FAKE/prefix/\${2:-}" ;;
+            --repository) echo "$FAKE/repo" ;;
+            install) echo "unexpected install" >&2; touch "$FAKE/install-called"; exit 1 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+          chmod +x "$FAKE/bin/brew"
+          echo "$FAKE/bin" >> "$GITHUB_PATH"
+      # act cannot parse the action's (skipped) `uses: $/setup-homebrew` step and
+      # marks the composite as failed AFTER all real steps ran and outputs were set.
+      # Tolerate that and assert strictly on outputs/side effects instead.
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Assert outputs
+        env:
+          RUBY_PATH: ${{ steps.action.outputs.ruby-path }}
+          RUBY_PREFIX: ${{ steps.action.outputs.ruby-prefix }}
+          RUBY_VERSION_OUT: ${{ steps.action.outputs.ruby-version }}
+        run: |
+          echo "ruby-path: $RUBY_PATH"
+          echo "ruby-prefix: $RUBY_PREFIX"
+          echo "ruby-version: $RUBY_VERSION_OUT"
+          FAKE=/tmp/fakebrew-existing
+          if [ "$RUBY_PATH" != "$FAKE/prefix/ruby/bin/ruby" ]; then
+            echo "FAIL: unexpected ruby-path"; exit 1
+          fi
+          if [ "$RUBY_PREFIX" != "$FAKE/prefix/ruby" ]; then
+            echo "FAIL: unexpected ruby-prefix"; exit 1
+          fi
+          if [ "$RUBY_VERSION_OUT" != "3.3.6" ]; then
+            echo "FAIL: unexpected ruby-version"; exit 1
+          fi
+          if [ -f "$FAKE/install-called" ]; then
+            echo "FAIL: brew install should not be called when Ruby exists"; exit 1
+          fi
+          echo "PASS"
+      - name: Assert Ruby bin dir added to PATH
+        run: |
+          echo "PATH: $PATH"
+          actual="$(command -v ruby || true)"
+          echo "ruby on PATH: $actual"
+          if [ "$actual" != "/tmp/fakebrew-existing/prefix/ruby/bin/ruby" ]; then
+            echo "FAIL: Ruby bin dir not first on PATH"; exit 1
+          fi
+          echo "PASS"

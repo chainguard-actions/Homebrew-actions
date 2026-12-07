@@ -1,0 +1,46 @@
+name: Test multiple formulae with workflow-key
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake Homebrew
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-fake-brew.sh"
+      - id: action
+        uses: .
+        with:
+          install: wget hello
+          workflow-key: "My Workflow/CI!!"
+      - name: Assert cache-prefix includes sanitized workflow key
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-prefix }}
+        run: |
+          . /etc/os-release
+          EXPECTED="${ID:-linux}-${VERSION_ID:-unknown}-$(uname -m)-My-Workflow-CI"
+          echo "actual: $ACTUAL expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert cache-key covers both formulae (sorted)
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-key }}
+        run: |
+          EXPECTED="$(printf 'hello 2.12.1 0\nwget 1.25.0 1\n' | sha256sum | cut -d' ' -f1)"
+          echo "actual: $ACTUAL expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert brew install called with both formulae
+        run: |
+          cat /tmp/fakebrew/calls.log
+          if ! grep -qx 'brew install --formula wget hello' /tmp/fakebrew/calls.log; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"

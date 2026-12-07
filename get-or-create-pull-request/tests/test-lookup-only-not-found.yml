@@ -1,0 +1,40 @@
+name: Test lookup-only with no same-repo PR
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake gh
+        run: |
+          d=/tmp/fakegh
+          rm -rf "$d"; mkdir -p "$d/bin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-gh.sh" "$d/bin/gh"
+          chmod +x "$d/bin/gh"
+          # Only a fork PR (different head repo id) - must be ignored
+          cat > "$d/api_response.json" <<'EOF'
+          [[{"number":9,"head":{"repo":{"id":5}},"base":{"repo":{"id":1}}}]]
+          EOF
+          echo "$d/bin" >> "$GITHUB_PATH"
+          echo "FAKE_GH_DIR=$d" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          head: some-branch
+          repository: octo-org/octo-repo
+          read-token: read-tok
+          token: write-tok
+          create-if-missing: "false"
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: '$NUMBER' created: $CREATED"
+          cat /tmp/fakegh/calls.log
+          if [ -n "$NUMBER" ]; then echo "FAIL: expected empty number"; exit 1; fi
+          if [ "$CREATED" != "false" ]; then echo "FAIL: expected created false"; exit 1; fi
+          if [ -f /tmp/fakegh/create_calls ]; then echo "FAIL: gh pr create should not be called"; exit 1; fi
+          if grep -q '^ARG:base=' /tmp/fakegh/calls.log; then echo "FAIL: no base filter expected"; exit 1; fi
+          echo "PASS"

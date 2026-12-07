@@ -1,0 +1,49 @@
+name: Test zero tries with token configures auth but does not push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local remote and work repo
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          T="$RUNNER_TEMP/gtp-zero"
+          rm -rf "$T"; mkdir -p "$T"
+          git init --bare "$T/remote.git"
+          git init "$T/work"
+          cd "$T/work"
+          git checkout -b main
+          echo one > file.txt
+          git add file.txt
+          git commit -m "first"
+          git remote add origin "$T/remote.git"
+          git push origin main
+          git rev-parse HEAD > "$T/old"
+          echo two >> file.txt
+          git commit -am "second"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/gtp-zero/work
+          branch: main
+          tries: "0"
+          token: dummy-test-value
+      - name: Assert no push happened and extraheader set
+        run: |
+          T="$RUNNER_TEMP/gtp-zero"
+          ACTUAL="$(git -C "$T/remote.git" rev-parse main)"
+          if [ "$ACTUAL" != "$(cat "$T/old")" ]; then
+            echo "FAIL: remote main should be unchanged with tries=0"
+            exit 1
+          fi
+          HDR="$(git -C "$T/work" config --local --get http.https://github.com/.extraheader || true)"
+          EXPECTED_B64="$(printf 'x-access-token:dummy-test-value' | base64 -w0)"
+          if [ "$HDR" != "AUTHORIZATION: basic $EXPECTED_B64" ]; then
+            echo "FAIL: extraheader not configured as expected"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,46 @@
+name: Test formulae bump without fork
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure sibling deprecate-master.sh exists
+        run: |
+          p="$GITHUB_WORKSPACE/../deprecate-master.sh"
+          if [ ! -f "$p" ]; then
+            printf '#!/bin/bash\necho "deprecate-master stub: $*"\n' > "$p"
+            chmod +x "$p"
+          fi
+      - name: Install fake brew that records invocations
+        run: |
+          mkdir -p "$RUNNER_TEMP/fakebin"
+          cat > "$RUNNER_TEMP/fakebin/brew" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> "$RUNNER_TEMP/brew-calls.log"
+          echo "DEV=$HOMEBREW_DEVELOPER TOKEN_SET=$([ -n "$HOMEBREW_GITHUB_API_TOKEN" ] && echo yes || echo no)" >> "$RUNNER_TEMP/brew-env.log"
+          EOF
+          chmod +x "$RUNNER_TEMP/fakebin/brew"
+          echo "$RUNNER_TEMP/fakebin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          formulae: wget curl
+          fork: 'false'
+      - name: Assert brew invocation
+        run: |
+          echo "calls:"; cat "$RUNNER_TEMP/brew-calls.log"
+          echo "env:"; cat "$RUNNER_TEMP/brew-env.log"
+          expected="bump --no-fork --open-pr --formulae wget curl"
+          actual="$(cat "$RUNNER_TEMP/brew-calls.log")"
+          if [ "$actual" != "$expected" ]; then
+            echo "FAIL: expected '$expected'"
+            exit 1
+          fi
+          if ! grep -q "DEV=1 TOKEN_SET=yes" "$RUNNER_TEMP/brew-env.log"; then
+            echo "FAIL: HOMEBREW_DEVELOPER/HOMEBREW_GITHUB_API_TOKEN not set"
+            exit 1
+          fi
+          echo "PASS"

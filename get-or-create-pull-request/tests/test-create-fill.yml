@@ -1,0 +1,41 @@
+name: Test creating a PR filled from commits
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake gh
+        run: |
+          d=/tmp/fakegh
+          rm -rf "$d"; mkdir -p "$d/bin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-gh.sh" "$d/bin/gh"
+          chmod +x "$d/bin/gh"
+          echo '[[]]' > "$d/api_response.json"
+          echo 'https://github.com/octo-org/octo-repo/pull/123' > "$d/create_stdout"
+          echo "$d/bin" >> "$GITHUB_PATH"
+          echo "FAKE_GH_DIR=$d" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          head: fill-branch
+          repository: octo-org/octo-repo
+          read-token: read-tok
+          token: write-tok
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: $NUMBER created: $CREATED"
+          log=/tmp/fakegh/calls.log
+          cat "$log"
+          if [ "$NUMBER" != "123" ]; then echo "FAIL: expected number 123"; exit 1; fi
+          if [ "$CREATED" != "true" ]; then echo "FAIL: expected created true"; exit 1; fi
+          grep -qx 'ARG:--fill' "$log" || { echo "FAIL: expected --fill"; exit 1; }
+          grep -qx 'ARG:fill-branch' "$log" || { echo "FAIL: expected head arg"; exit 1; }
+          for a in 'ARG:--title' 'ARG:--body' 'ARG:--base' 'ARG:--label' 'ARG:--body-file'; do
+            if grep -qxF "$a" "$log"; then echo "FAIL: unexpected '$a'"; exit 1; fi
+          done
+          echo "PASS"

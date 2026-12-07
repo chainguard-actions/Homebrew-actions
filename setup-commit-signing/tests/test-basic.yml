@@ -1,0 +1,78 @@
+name: Test basic SSH signing setup
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Ensure ssh tools and git identity
+        run: |
+          if ! command -v ssh-keygen >/dev/null || ! command -v ssh-agent >/dev/null; then
+            SUDO=""; [ "$(id -u)" != "0" ] && SUDO="sudo"
+            $SUDO apt-get update -y && $SUDO apt-get install -y openssh-client
+          fi
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+      - name: Generate signing key
+        id: key
+        run: |
+          rm -f /tmp/test_signing_key /tmp/test_signing_key.pub
+          ssh-keygen -t ed25519 -N "" -C "test@example.com" -f /tmp/test_signing_key -q
+          {
+            echo "private<<EOF_KEY"
+            cat /tmp/test_signing_key
+            echo "EOF_KEY"
+          } >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          signing_key: ${{ steps.key.outputs.private }}
+      - name: Assert git config
+        run: |
+          PUB="$(cut -d' ' -f1,2 /tmp/test_signing_key.pub)"
+          echo "gpg.format: $(git config --global gpg.format)"
+          echo "commit.gpgsign: $(git config --global commit.gpgsign)"
+          echo "user.signingkey: $(git config --global user.signingkey)"
+          echo "allowedSignersFile: $(git config --global gpg.ssh.allowedSignersFile)"
+          [ "$(git config --global gpg.format)" = "ssh" ] || { echo "FAIL: gpg.format"; exit 1; }
+          [ "$(git config --global commit.gpgsign)" = "true" ] || { echo "FAIL: commit.gpgsign"; exit 1; }
+          SK="$(git config --global user.signingkey | sed 's/^key:://' | cut -d' ' -f1,2)"
+          [ "$SK" = "$PUB" ] || { echo "FAIL: user.signingkey ($SK != $PUB)"; exit 1; }
+          [ "$(git config --global gpg.ssh.allowedSignersFile)" = "$HOME/.ssh/allowed_signers" ] || { echo "FAIL: allowedSignersFile"; exit 1; }
+          echo "PASS"
+      - name: Assert allowed_signers contains key
+        run: |
+          BLOB="$(cut -d' ' -f2 /tmp/test_signing_key.pub)"
+          cat ~/.ssh/allowed_signers
+          if ! grep -F "$BLOB" ~/.ssh/allowed_signers | grep -qF "test@example.com"; then
+            echo "FAIL: allowed signer entry missing"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert agent env exported and key loaded
+        run: |
+          echo "SSH_AUTH_SOCK=$SSH_AUTH_SOCK SSH_AGENT_PID=$SSH_AGENT_PID"
+          [ -n "$SSH_AUTH_SOCK" ] || { echo "FAIL: SSH_AUTH_SOCK not exported"; exit 1; }
+          [ -n "$SSH_AGENT_PID" ] || { echo "FAIL: SSH_AGENT_PID not exported"; exit 1; }
+          PUB="$(cut -d' ' -f2 /tmp/test_signing_key.pub)"
+          ssh-add -L
+          if ! ssh-add -L | grep -qF "$PUB"; then
+            echo "FAIL: key not loaded in agent"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert signed commit verifies
+        run: |
+          rm -rf /tmp/signrepo
+          git init -q /tmp/signrepo
+          cd /tmp/signrepo
+          echo hello > file.txt
+          git add file.txt
+          git commit -q -m "signed commit"
+          git log --show-signature -1
+          if ! git verify-commit HEAD; then
+            echo "FAIL: commit signature did not verify"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,44 @@
+name: Test existing same-repo PR is found
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Install fake gh
+        run: |
+          d=/tmp/fakegh
+          rm -rf "$d"; mkdir -p "$d/bin"
+          cp "$GITHUB_WORKSPACE/tests/fixtures/fake-gh.sh" "$d/bin/gh"
+          chmod +x "$d/bin/gh"
+          cat > "$d/api_response.json" <<'EOF'
+          [[{"number":7,"head":{"repo":{"id":2}},"base":{"repo":{"id":1}}},{"number":42,"head":{"repo":{"id":1}},"base":{"repo":{"id":1}}}]]
+          EOF
+          echo "$d/bin" >> "$GITHUB_PATH"
+          echo "FAKE_GH_DIR=$d" >> "$GITHUB_ENV"
+      - id: action
+        uses: .
+        with:
+          head: feature/my-branch
+          base: main
+          repository: octo-org/octo-repo
+          read-token: read-tok
+          token: write-tok
+      - name: Assert outputs
+        env:
+          NUMBER: ${{ steps.action.outputs.number }}
+          CREATED: ${{ steps.action.outputs.created }}
+        run: |
+          echo "number: $NUMBER created: $CREATED"
+          cat /tmp/fakegh/calls.log
+          if [ "$NUMBER" != "42" ]; then echo "FAIL: expected number 42"; exit 1; fi
+          if [ "$CREATED" != "false" ]; then echo "FAIL: expected created false"; exit 1; fi
+          if [ -f /tmp/fakegh/create_calls ]; then echo "FAIL: gh pr create should not be called"; exit 1; fi
+          log=/tmp/fakegh/calls.log
+          grep -qx 'GH_TOKEN=read-tok' "$log" || { echo "FAIL: lookup should use read-token"; exit 1; }
+          grep -qx 'ARG:repos/octo-org/octo-repo/pulls' "$log" || { echo "FAIL: wrong API path"; exit 1; }
+          grep -qx 'ARG:head=octo-org:feature/my-branch' "$log" || { echo "FAIL: wrong head filter"; exit 1; }
+          grep -qx 'ARG:base=main' "$log" || { echo "FAIL: missing base filter"; exit 1; }
+          grep -qx 'ARG:state=open' "$log" || { echo "FAIL: missing state filter"; exit 1; }
+          echo "PASS"

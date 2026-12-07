@@ -1,0 +1,68 @@
+name: Test portable Ruby
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create fake brew supporting vendor-install
+        run: |
+          set -e
+          FAKE=/tmp/fakebrew-portable
+          rm -rf "$FAKE"
+          mkdir -p "$FAKE/bin" "$FAKE/repo"
+          cat > "$FAKE/bin/brew" <<EOF
+          #!/bin/bash
+          echo "brew \$*" >> "$FAKE/calls.log"
+          case "\$1" in
+            --prefix) echo "$FAKE/prefix/\${2:-}" ;;
+            --repository) echo "$FAKE/repo" ;;
+            vendor-install)
+              d="$FAKE/repo/Library/Homebrew/vendor/portable-ruby/current/bin"
+              mkdir -p "\$d"
+              printf '#!/bin/sh\nprintf "3.3.7"\n' > "\$d/ruby"
+              chmod +x "\$d/ruby"
+              ;;
+            install) touch "$FAKE/install-called"; exit 1 ;;
+            *) exit 0 ;;
+          esac
+          EOF
+          chmod +x "$FAKE/bin/brew"
+          echo "$FAKE/bin" >> "$GITHUB_PATH"
+      # act cannot parse the action's (skipped) `uses: $/setup-homebrew` step and
+      # marks the composite as failed AFTER all real steps ran and outputs were set.
+      # Tolerate that and assert strictly on outputs/side effects instead.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          portable-ruby: "true"
+      - name: Assert portable Ruby outputs
+        env:
+          RUBY_PATH: ${{ steps.action.outputs.ruby-path }}
+          RUBY_PREFIX: ${{ steps.action.outputs.ruby-prefix }}
+          RUBY_VERSION_OUT: ${{ steps.action.outputs.ruby-version }}
+        run: |
+          FAKE=/tmp/fakebrew-portable
+          P="$FAKE/repo/Library/Homebrew/vendor/portable-ruby/current"
+          echo "calls:"; cat "$FAKE/calls.log" || true
+          echo "ruby-path: $RUBY_PATH"
+          echo "ruby-prefix: $RUBY_PREFIX"
+          echo "ruby-version: $RUBY_VERSION_OUT"
+          if ! grep -q "^brew vendor-install ruby$" "$FAKE/calls.log"; then
+            echo "FAIL: expected 'brew vendor-install ruby'"; exit 1
+          fi
+          if [ -f "$FAKE/install-called" ]; then
+            echo "FAIL: brew install should not be called for portable Ruby"; exit 1
+          fi
+          if [ "$RUBY_PATH" != "$P/bin/ruby" ]; then
+            echo "FAIL: unexpected ruby-path"; exit 1
+          fi
+          if [ "$RUBY_PREFIX" != "$P" ]; then
+            echo "FAIL: unexpected ruby-prefix"; exit 1
+          fi
+          if [ "$RUBY_VERSION_OUT" != "3.3.7" ]; then
+            echo "FAIL: unexpected ruby-version"; exit 1
+          fi
+          echo "PASS"

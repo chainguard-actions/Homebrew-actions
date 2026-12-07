@@ -1,0 +1,52 @@
+name: Test basic push
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up local remote and work repo
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          T="$RUNNER_TEMP/gtp-basic"
+          rm -rf "$T"; mkdir -p "$T"
+          git init --bare "$T/remote.git"
+          git -C "$T/remote.git" symbolic-ref HEAD refs/heads/main
+          git init "$T/work"
+          cd "$T/work"
+          git checkout -b main
+          echo one > file.txt
+          git add file.txt
+          git commit -m "first"
+          git remote add origin "$T/remote.git"
+          git push origin main
+          echo two >> file.txt
+          git commit -am "second"
+          git checkout -b other
+          git rev-parse main > "$T/expected"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/gtp-basic/work
+          branch: main
+          tries: "3"
+      - name: Assert remote updated and previous branch restored
+        run: |
+          T="$RUNNER_TEMP/gtp-basic"
+          EXPECTED="$(cat "$T/expected")"
+          ACTUAL="$(git -C "$T/remote.git" rev-parse refs/heads/main)"
+          echo "expected: $EXPECTED actual: $ACTUAL"
+          if [ "$EXPECTED" != "$ACTUAL" ]; then
+            echo "FAIL: remote main not updated"
+            exit 1
+          fi
+          CUR="$(git -C "$T/work" rev-parse --abbrev-ref HEAD)"
+          echo "current branch: $CUR"
+          if [ "$CUR" != "other" ]; then
+            echo "FAIL: expected to be back on 'other'"
+            exit 1
+          fi
+          echo "PASS"

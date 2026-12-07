@@ -1,0 +1,37 @@
+name: Test stable false (track main)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          stable: "false"
+      - name: Assert brew repository on main and no tag update
+        env:
+          GEMS_PATH: ${{ steps.action.outputs.gems-path }}
+          GEMS_HASH: ${{ steps.action.outputs.gems-hash }}
+        run: |
+          echo "gems-path: $GEMS_PATH"
+          echo "gems-hash: $GEMS_HASH"
+          if [ -z "$GEMS_PATH" ] || [ -z "$GEMS_HASH" ]; then
+            echo "FAIL: expected gems outputs"
+            exit 1
+          fi
+          REPO="${GEMS_PATH%/Library/Homebrew/vendor/bundle/ruby/}"
+          git config --global --add safe.directory "$REPO" || true
+          BRANCH="$(git -C "$REPO" symbolic-ref --short HEAD)"
+          echo "brew repo branch: $BRANCH"
+          if [ "$BRANCH" != "main" ]; then
+            echo "FAIL: expected brew repository on 'main' branch"
+            exit 1
+          fi
+          echo "HOMEBREW_UPDATE_TO_TAG='${HOMEBREW_UPDATE_TO_TAG:-}'"
+          if [ -n "${HOMEBREW_UPDATE_TO_TAG:-}" ]; then
+            echo "FAIL: HOMEBREW_UPDATE_TO_TAG should not be set when stable=false"
+            exit 1
+          fi
+          echo "PASS"

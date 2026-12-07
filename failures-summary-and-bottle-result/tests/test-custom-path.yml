@@ -1,0 +1,33 @@
+name: Test custom workdir and result_path
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create result file in custom location
+        run: |
+          mkdir -p "$RUNNER_TEMP/customwd/out"
+          printf 'custom location content\n' > "$RUNNER_TEMP/customwd/out/result.log"
+          # A default-path file must not be touched
+          mkdir -p "$GITHUB_WORKSPACE/bottles"
+          printf 'default file\n' > "$GITHUB_WORKSPACE/bottles/steps_output.txt"
+      - id: action
+        uses: .
+        with:
+          workdir: ${{ runner.temp }}/customwd
+          result_path: out/result.log
+          step_name: 'Custom Path Heading'
+      - name: Assert custom file removed and default file untouched
+        run: |
+          if [ -e "$RUNNER_TEMP/customwd/out/result.log" ]; then
+            echo "FAIL: custom result file should have been removed"
+            exit 1
+          fi
+          if [ ! -e "$GITHUB_WORKSPACE/bottles/steps_output.txt" ]; then
+            echo "FAIL: default-path file should not have been touched"
+            exit 1
+          fi
+          echo "PASS"
+          rm -f "$GITHUB_WORKSPACE/bottles/steps_output.txt"

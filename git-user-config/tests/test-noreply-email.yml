@@ -1,0 +1,49 @@
+name: Test name and email derivation for another user
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Fetch expected user data from API
+        id: expected
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DATA="$(curl -sSf -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/users/github-actions%5Bbot%5D || curl -sSf https://api.github.com/users/github-actions%5Bbot%5D)"
+          echo "$DATA"
+          LOGIN="$(echo "$DATA" | jq -r .login)"
+          ID="$(echo "$DATA" | jq -r .id)"
+          NAME="$(echo "$DATA" | jq -r '.name // empty')"
+          EMAIL="$(echo "$DATA" | jq -r '.email // empty')"
+          [ -z "$NAME" ] && NAME="$LOGIN"
+          [ -z "$EMAIL" ] && EMAIL="${ID}+${LOGIN}@users.noreply.github.com"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "email=$EMAIL" >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          username: github-actions[bot]
+      - name: Assert outputs match derivation rules
+        env:
+          NAME: ${{ steps.action.outputs.name }}
+          EMAIL: ${{ steps.action.outputs.email }}
+          EXP_NAME: ${{ steps.expected.outputs.name }}
+          EXP_EMAIL: ${{ steps.expected.outputs.email }}
+        run: |
+          echo "name: $NAME (expected $EXP_NAME)"
+          echo "email: $EMAIL (expected $EXP_EMAIL)"
+          if [ -z "$NAME" ] || [ "$NAME" != "$EXP_NAME" ]; then
+            echo "FAIL: name mismatch"
+            exit 1
+          fi
+          if [ -z "$EMAIL" ] || [ "$EMAIL" != "$EXP_EMAIL" ]; then
+            echo "FAIL: email mismatch"
+            exit 1
+          fi
+          if [ "$(git config --global user.email)" != "$EMAIL" ]; then
+            echo "FAIL: git config email mismatch"
+            exit 1
+          fi
+          echo "PASS"

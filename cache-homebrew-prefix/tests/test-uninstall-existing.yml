@@ -1,0 +1,39 @@
+name: Test uninstall of existing formulae
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake Homebrew with preinstalled formulae
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-fake-brew.sh" oldpkg anotherpkg
+      - id: action
+        uses: .
+        with:
+          install: hello
+          uninstall: "true"
+      - name: Assert cleanup ran and hello installed
+        run: |
+          cat /tmp/fakebrew/calls.log
+          if ! grep -qx 'brew test-bot --only-cleanup-before' /tmp/fakebrew/calls.log; then
+            echo "FAIL: test-bot cleanup not called"
+            exit 1
+          fi
+          if grep -q 'oldpkg' /tmp/fakebrew/installed; then
+            echo "FAIL: oldpkg still installed"
+            exit 1
+          fi
+          if ! grep -qx 'hello' /tmp/fakebrew/installed; then
+            echo "FAIL: hello not installed"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert cache-key output
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-key }}
+        run: |
+          EXPECTED="$(printf 'hello 2.12.1 0\n' | sha256sum | cut -d' ' -f1)"
+          echo "actual: $ACTUAL"
+          [ "$ACTUAL" = "$EXPECTED" ] || { echo "FAIL"; exit 1; }
+          echo "PASS"

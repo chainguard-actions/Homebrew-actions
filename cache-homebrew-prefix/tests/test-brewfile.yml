@@ -1,0 +1,40 @@
+name: Test Brewfile install
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up fake Homebrew
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-fake-brew.sh"
+      - name: Create Brewfile
+        run: |
+          printf 'brew "hello"\nbrew "wget"\n' > "$GITHUB_WORKSPACE/Brewfile"
+      - id: action
+        uses: .
+        with:
+          brewfile: "true"
+      - name: Assert cache-key derived from Brewfile
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-key }}
+        run: |
+          EXPECTED="$(printf 'hello 2.12.1 0\nwget 1.25.0 1\n' | sha256sum | cut -d' ' -f1)"
+          echo "actual: $ACTUAL expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert brew bundle was used
+        run: |
+          cat /tmp/fakebrew/calls.log
+          if ! grep -qx 'brew bundle --file Brewfile' /tmp/fakebrew/calls.log; then
+            echo "FAIL: brew bundle --file Brewfile not called"
+            exit 1
+          fi
+          if grep -q '^brew install' /tmp/fakebrew/calls.log; then
+            echo "FAIL: brew install should not be called in brewfile mode"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,60 @@
+name: Test retry with rebase on diverged remote
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up diverged remote
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          T="$RUNNER_TEMP/gtp-retry"
+          rm -rf "$T"; mkdir -p "$T"
+          git init --bare "$T/remote.git"
+          git init "$T/work"
+          cd "$T/work"
+          git checkout -b main
+          echo base > base.txt
+          git add base.txt
+          git commit -m "base"
+          git remote add origin "$T/remote.git"
+          git push origin main
+          # Another clone pushes an unrelated change
+          git clone -b main "$T/remote.git" "$T/other"
+          cd "$T/other"
+          echo upstream > upstream.txt
+          git add upstream.txt
+          git commit -m "upstream change"
+          git push origin main
+          git rev-parse HEAD > "$T/upstream"
+          # Local commit on top of old base
+          cd "$T/work"
+          echo local > local.txt
+          git add local.txt
+          git commit -m "local change"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/gtp-retry/work
+          branch: main
+          tries: "3"
+      - name: Assert remote has both changes
+        run: |
+          set -e
+          T="$RUNNER_TEMP/gtp-retry"
+          git -C "$T/remote.git" log --oneline main
+          UP="$(cat "$T/upstream")"
+          if ! git -C "$T/remote.git" merge-base --is-ancestor "$UP" main; then
+            echo "FAIL: upstream commit not in remote main"
+            exit 1
+          fi
+          MSG="$(git -C "$T/remote.git" log -1 --format=%s main)"
+          echo "tip message: $MSG"
+          if [ "$MSG" != "local change" ]; then
+            echo "FAIL: expected local change rebased on top"
+            exit 1
+          fi
+          echo "PASS"

@@ -1,0 +1,27 @@
+name: Test debug output enabled
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          debug: "true"
+      - name: Assert debug env exported
+        env:
+          GEMS_HASH: ${{ steps.action.outputs.gems-hash }}
+        run: |
+          echo "gems-hash: $GEMS_HASH"
+          echo "HOMEBREW_DEBUG='${HOMEBREW_DEBUG:-}' HOMEBREW_VERBOSE='${HOMEBREW_VERBOSE:-}'"
+          if [ -z "$GEMS_HASH" ]; then
+            echo "FAIL: expected gems-hash output"
+            exit 1
+          fi
+          if [ "${HOMEBREW_DEBUG:-}" != "1" ] || [ "${HOMEBREW_VERBOSE:-}" != "1" ]; then
+            echo "FAIL: expected HOMEBREW_DEBUG=1 and HOMEBREW_VERBOSE=1"
+            exit 1
+          fi
+          echo "PASS"

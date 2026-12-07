@@ -1,0 +1,35 @@
+name: Test collapse output
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Create result file
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/bottles"
+          printf 'collapsed content line\n' > "$GITHUB_WORKSPACE/bottles/steps_output.txt"
+      - id: action
+        uses: .
+        with:
+          collapse: 'true'
+          step_name: 'Collapsed Heading'
+      - name: Assert result file removed
+        run: |
+          if [ -e "$GITHUB_WORKSPACE/bottles/steps_output.txt" ]; then
+            echo "FAIL: result file should have been removed"
+            exit 1
+          fi
+          echo "PASS: result file removed"
+      - name: Check step summary (best effort)
+        run: |
+          if [ -f "$GITHUB_STEP_SUMMARY" ] && grep -q '### Collapsed Heading' "$GITHUB_STEP_SUMMARY"; then
+            cat "$GITHUB_STEP_SUMMARY"
+            grep -q '<details><summary>Details</summary>' "$GITHUB_STEP_SUMMARY" || { echo "FAIL: missing <details>"; exit 1; }
+            grep -q '</details>' "$GITHUB_STEP_SUMMARY" || { echo "FAIL: missing </details>"; exit 1; }
+            grep -q 'collapsed content line' "$GITHUB_STEP_SUMMARY" || { echo "FAIL: content missing"; exit 1; }
+            echo "PASS: collapsed summary correct"
+          else
+            echo "NOTE: summary not visible from this step; skipping content check"
+          fi

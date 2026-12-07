@@ -1,0 +1,71 @@
+name: Test origin_branch rebase source
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up remote with diverged main and a develop branch
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          T="$RUNNER_TEMP/gtp-origin"
+          rm -rf "$T"; mkdir -p "$T"
+          git init --bare "$T/remote.git"
+          git init "$T/work"
+          cd "$T/work"
+          git checkout -b main
+          echo base > base.txt
+          git add base.txt
+          git commit -m "base"
+          git remote add origin "$T/remote.git"
+          git push origin main
+          # Another clone advances main, then develop builds on top of it
+          git clone -b main "$T/remote.git" "$T/other"
+          cd "$T/other"
+          echo upstream > upstream.txt
+          git add upstream.txt
+          git commit -m "upstream change"
+          git push origin main
+          git checkout -b develop
+          echo dev > dev.txt
+          git add dev.txt
+          git commit -m "develop change"
+          git push origin develop
+          git rev-parse HEAD > "$T/develop"
+          # Local commit on top of old base
+          cd "$T/work"
+          echo local > local.txt
+          git add local.txt
+          git commit -m "local change"
+      - id: action
+        uses: .
+        with:
+          directory: ${{ runner.temp }}/gtp-origin/work
+          branch: main
+          origin_branch: develop
+          tries: "3"
+      - name: Assert main was rebased on develop and pushed
+        run: |
+          set -e
+          T="$RUNNER_TEMP/gtp-origin"
+          git -C "$T/remote.git" log --oneline main
+          DEV="$(cat "$T/develop")"
+          if ! git -C "$T/remote.git" merge-base --is-ancestor "$DEV" main; then
+            echo "FAIL: develop commit not in remote main (origin_branch not used for rebase)"
+            exit 1
+          fi
+          MSG="$(git -C "$T/remote.git" log -1 --format=%s main)"
+          echo "tip message: $MSG"
+          if [ "$MSG" != "local change" ]; then
+            echo "FAIL: expected local change on top of remote main"
+            exit 1
+          fi
+          DEVTIP="$(git -C "$T/remote.git" rev-parse develop)"
+          if [ "$DEVTIP" != "$DEV" ]; then
+            echo "FAIL: develop branch should be unchanged"
+            exit 1
+          fi
+          echo "PASS"
