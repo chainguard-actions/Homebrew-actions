@@ -1,0 +1,94 @@
+name: Test force push rebasing on a different origin_branch
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up remote with main and diverged feature branch
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          rm -rf /tmp/gtp-ob && mkdir -p /tmp/gtp-ob
+          git init --bare -b main /tmp/gtp-ob/remote.git
+          git clone /tmp/gtp-ob/remote.git /tmp/gtp-ob/seed
+          cd /tmp/gtp-ob/seed
+          git checkout -b main
+          echo base > base.txt
+          git add base.txt
+          git commit -m "base"
+          git push origin main
+          # remote feature branch with an old commit
+          git checkout -b feature
+          echo old > old-feature.txt
+          git add old-feature.txt
+          git commit -m "old feature"
+          git push origin feature
+          git rev-parse HEAD > /tmp/gtp-ob/old_feature_sha
+          # work clone sees origin/main=base and origin/feature=old feature
+          git clone /tmp/gtp-ob/remote.git /tmp/gtp-ob/work
+          # main moves ahead on the remote
+          git checkout main
+          echo upstream > upstream.txt
+          git add upstream.txt
+          git commit -m "upstream change"
+          git push origin main
+          git rev-parse HEAD > /tmp/gtp-ob/main_sha
+          # local feature diverges from remote feature
+          cd /tmp/gtp-ob/work
+          git checkout -b feature origin/main
+          echo local > local.txt
+          git add local.txt
+          git commit -m "local feature"
+          git checkout -b other
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-ob/work
+          branch: feature
+          remote_branch: feature
+          origin_branch: main
+          force: "true"
+          tries: "3"
+      - name: Assert feature was rebased on main and force pushed
+        run: |
+          set -e
+          MAIN_SHA="$(cat /tmp/gtp-ob/main_sha)"
+          OLD_SHA="$(cat /tmp/gtp-ob/old_feature_sha)"
+          rm -rf /tmp/gtp-ob/verify
+          git clone -b feature /tmp/gtp-ob/remote.git /tmp/gtp-ob/verify
+          cd /tmp/gtp-ob/verify
+          git log --oneline
+          for f in base.txt upstream.txt local.txt; do
+            if [ ! -f "$f" ]; then
+              echo "FAIL: $f missing on remote feature"
+              exit 1
+            fi
+          done
+          if [ -f old-feature.txt ]; then
+            echo "FAIL: old feature commit should have been replaced by force push"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$MAIN_SHA" HEAD; then
+            echo "FAIL: feature not rebased on origin_branch main"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$OLD_SHA" HEAD 2>/dev/null; then
+            echo "FAIL: old feature commit still in history"
+            exit 1
+          fi
+          MSG="$(git log -1 --format=%s)"
+          echo "tip message: $MSG"
+          if [ "$MSG" != "local feature" ]; then
+            echo "FAIL: expected tip to be the rebased local feature commit"
+            exit 1
+          fi
+          CUR="$(git -C /tmp/gtp-ob/work rev-parse --abbrev-ref HEAD)"
+          echo "work branch after action: $CUR"
+          if [ "$CUR" != "other" ]; then
+            echo "FAIL: expected action to switch back to 'other'"
+            exit 1
+          fi
+          echo "PASS"

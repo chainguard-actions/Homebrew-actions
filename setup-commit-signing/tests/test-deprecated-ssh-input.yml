@@ -1,0 +1,45 @@
+name: Test deprecated ssh input has no effect
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Prepare environment
+        run: |
+          if ! command -v ssh-keygen >/dev/null || ! command -v ssh-agent >/dev/null; then
+            sudo apt-get update -y || apt-get update -y
+            sudo apt-get install -y openssh-client || apt-get install -y openssh-client
+          fi
+          if [ ! -f "$GITHUB_WORKSPACE/../deprecate-master.sh" ]; then
+            printf '#!/bin/bash\nexit 0\n' > "$GITHUB_WORKSPACE/../deprecate-master.sh"
+            chmod +x "$GITHUB_WORKSPACE/../deprecate-master.sh"
+          fi
+          git config --global user.email "dep@example.com"
+          git config --global user.name "Test User"
+      - name: Generate test SSH key
+        id: key
+        run: |
+          rm -f /tmp/dep_key /tmp/dep_key.pub
+          ssh-keygen -q -t ed25519 -N "" -C "dep" -f /tmp/dep_key
+          {
+            echo "private<<EOF_KEY"
+            cat /tmp/dep_key
+            echo "EOF_KEY"
+          } >> "$GITHUB_OUTPUT"
+      - id: action
+        uses: .
+        with:
+          signing_key: ${{ steps.key.outputs.private }}
+          ssh: "false"
+      - name: Assert SSH signing configured regardless of ssh input
+        run: |
+          EXPECTED_PUB="$(cut -d' ' -f1,2 /tmp/dep_key.pub)"
+          fmt="$(git config --global gpg.format)"
+          skey="$(git config --global user.signingkey)"
+          echo "gpg.format=$fmt user.signingkey=$skey"
+          [ "$fmt" = "ssh" ] || { echo "FAIL: gpg.format should be ssh"; exit 1; }
+          [ "$(echo "$skey" | cut -d' ' -f1,2)" = "$EXPECTED_PUB" ] || { echo "FAIL: user.signingkey mismatch"; exit 1; }
+          grep -qF "dep@example.com $EXPECTED_PUB" "$(git config --global gpg.ssh.allowedSignersFile)" || { echo "FAIL: allowed signer missing"; exit 1; }
+          echo "PASS"

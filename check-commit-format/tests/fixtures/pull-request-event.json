@@ -1,0 +1,9 @@
+{
+  "action": "opened",
+  "number": 1,
+  "pull_request": {
+    "number": 1,
+    "title": "foo 1.0 (new formula)",
+    "state": "open"
+  }
+}

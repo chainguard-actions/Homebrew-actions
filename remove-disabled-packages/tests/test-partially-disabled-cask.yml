@@ -1,0 +1,71 @@
+name: Test partially disabled cask is reported, not removed
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Common setup (fake brew, tap, ruby)
+        run: bash "$GITHUB_WORKSPACE/tests/fixtures/setup-common.sh"
+      - name: Create tap contents
+        run: |
+          set -e
+          mkdir -p "$TAP_DIR/Casks"
+          printf 'cask "intel-disabled" do\n  disable! date: "%s", because: :unmaintained\nend\n' "$OLDER_DATE" > "$TAP_DIR/Casks/intel-disabled.rb"
+          cat > /tmp/fakebrew/casks.json <<EOF
+          {"casks":[
+            {"token":"intel-disabled","tap":"$FAKE_TAP","disabled":false,"disable_date":null,
+             "ruby_source_path":"Casks/intel-disabled.rb",
+             "supported_platforms":["arm64_tahoe","tahoe","x86_64_linux"],
+             "variations":{
+               "tahoe":{"disabled":true,"disable_date":"$OLDER_DATE"},
+               "x86_64_linux":{"disabled":true,"disable_date":"$OLDER_DATE"}
+             }}
+          ]}
+          EOF
+          git -C "$TAP_DIR" add --all
+          git -C "$TAP_DIR" commit --quiet -m "Add fixtures"
+      # The action's nested "Set up Ruby" step references "$/setup-ruby",
+      # which act cannot parse, so the composite step is marked failed even
+      # though main.rb runs and sets outputs. Ruby is provided by the setup
+      # script; the outputs and tap state are asserted strictly below.
+      - id: action
+        uses: .
+        continue-on-error: true
+      - name: Report action outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" != "success" ] && [ "$OUTCOME" != "failure" ]; then
+            echo "FAIL: unexpected outcome '$OUTCOME'"; exit 1
+          fi
+      - name: Assert packages-removed is false
+        env:
+          ACTUAL: ${{ steps.action.outputs.packages-removed }}
+        run: |
+          echo "actual: $ACTUAL"
+          if [ "$ACTUAL" != "false" ]; then
+            echo "FAIL: expected 'false'"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert partially-disabled-packages lists the cask
+        env:
+          ACTUAL: ${{ steps.action.outputs.partially-disabled-packages }}
+        run: |
+          echo "actual: $ACTUAL"
+          case "$ACTUAL" in
+            "- \`intel-disabled\` (cask, disabled $OLDER_DATE): [Casks/intel-disabled.rb]("*"/blob/HEAD/Casks/intel-disabled.rb)")
+              echo "PASS" ;;
+            *)
+              echo "FAIL: unexpected report"
+              exit 1 ;;
+          esac
+      - name: Assert cask file kept
+        run: |
+          if [ ! -f "$TAP_DIR/Casks/intel-disabled.rb" ]; then
+            echo "FAIL: cask should be kept"; exit 1
+          fi
+          echo "PASS"

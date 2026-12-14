@@ -1,0 +1,34 @@
+name: Test shallow homebrew/core tap
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          core: shallow
+      - name: Assert homebrew/core tap is shallow and locked
+        run: |
+          export PATH="/home/linuxbrew/.linuxbrew/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+          CORE="$(brew --repo)/Library/Taps/homebrew/homebrew-core"
+          echo "core tap: $CORE"
+          if [ ! -d "$CORE/.git" ]; then
+            echo "FAIL: homebrew-core tap not present"
+            exit 1
+          fi
+          SHALLOW="$(git -C "$CORE" rev-parse --is-shallow-repository)"
+          echo "shallow: $SHALLOW"
+          if [ "$SHALLOW" != "true" ]; then
+            echo "FAIL: expected shallow clone"
+            exit 1
+          fi
+          ALLOW="$(git -C "$CORE" config --get protocol.allow || true)"
+          echo "protocol.allow: $ALLOW"
+          if [ "$ALLOW" != "never" ]; then
+            echo "FAIL: expected protocol.allow=never"
+            exit 1
+          fi
+          echo "PASS"

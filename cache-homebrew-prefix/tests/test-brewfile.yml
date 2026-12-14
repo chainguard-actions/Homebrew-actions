@@ -1,0 +1,44 @@
+name: Test Brewfile install
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up mock Homebrew and Brewfile
+        run: |
+          bash "$GITHUB_WORKSPACE/tests/fixtures/setup-mock-brew.sh"
+          printf 'brew "jq"\nbrew "hello"\n' > "$GITHUB_WORKSPACE/Brewfile"
+      - id: action
+        uses: .
+        with:
+          brewfile: "true"
+          workflow-key: brewfile
+      - name: Assert cache-key from Brewfile
+        env:
+          ACTUAL: ${{ steps.action.outputs.cache-key }}
+        run: |
+          EXPECTED="$(printf 'hello 2.12.1 0\njq 1.7.1 1\n' | sha256sum | cut -d' ' -f1)"
+          echo "actual: $ACTUAL"
+          echo "expected: $EXPECTED"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: cache-key mismatch"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Assert brew bundle was used
+        run: |
+          cat /tmp/mockbrew/brew.log
+          if ! grep -qx 'bundle --file Brewfile' /tmp/mockbrew/brew.log; then
+            echo "FAIL: brew bundle --file Brewfile not called"
+            exit 1
+          fi
+          if grep -q '^install' /tmp/mockbrew/brew.log; then
+            echo "FAIL: brew install should not be used in Brewfile mode"
+            exit 1
+          fi
+          echo "PASS"
+      - name: Clean up Brewfile
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/Brewfile"

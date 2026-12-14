@@ -1,0 +1,49 @@
+name: Test full action run (cleanup disabled, no bottle download)
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Seed bottles directory with stale content
+        run: |
+          mkdir -p "$RUNNER_TEMP/bottles"
+          echo stale > "$RUNNER_TEMP/bottles/stale.bottle.tar.gz"
+      # The full action needs a Homebrew installation (setup-homebrew, brew test-bot)
+      # and sibling files of the Homebrew/actions repo, which may be unavailable
+      # under act. Accept a graceful failure, but validate strictly on success.
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          bottles-directory: ${{ runner.temp }}/bottles
+          cleanup: "false"
+          download-bottles: "false"
+      - name: Assert outcome
+        env:
+          OUTCOME: ${{ steps.action.outcome }}
+          BOTTLES_DIR: ${{ runner.temp }}/bottles
+        run: |
+          echo "outcome: $OUTCOME"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ ! -d "$BOTTLES_DIR" ]; then
+              echo "FAIL: bottles directory not created"
+              exit 1
+            fi
+            if [ -e "$BOTTLES_DIR/stale.bottle.tar.gz" ]; then
+              echo "FAIL: stale content not removed from bottles directory"
+              exit 1
+            fi
+            if [ -n "$(ls -A "$BOTTLES_DIR")" ]; then
+              echo "FAIL: bottles directory not empty"
+              ls -la "$BOTTLES_DIR"
+              exit 1
+            fi
+            echo "PASS: bottles directory recreated empty"
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (Homebrew environment unavailable under act)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

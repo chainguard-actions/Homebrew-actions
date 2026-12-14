@@ -1,0 +1,68 @@
+name: Test retry with rebase when remote is ahead
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up diverged local and remote
+        run: |
+          set -e
+          git config --global user.email "test@example.com"
+          git config --global user.name "Test User"
+          rm -rf /tmp/gtp-retry && mkdir -p /tmp/gtp-retry
+          git init --bare -b main /tmp/gtp-retry/remote.git
+          # seed remote with base commit
+          git clone /tmp/gtp-retry/remote.git /tmp/gtp-retry/seed
+          cd /tmp/gtp-retry/seed
+          git checkout -b main
+          echo base > base.txt
+          git add base.txt
+          git commit -m "base"
+          git push origin main
+          # work clone
+          git clone -b main /tmp/gtp-retry/remote.git /tmp/gtp-retry/work
+          # remote gets ahead
+          echo remote > remote.txt
+          git add remote.txt
+          git commit -m "remote change"
+          git push origin main
+          git rev-parse HEAD > /tmp/gtp-retry/remote_sha
+          # local commit
+          cd /tmp/gtp-retry/work
+          echo local > local.txt
+          git add local.txt
+          git commit -m "local change"
+          git checkout -b other
+      - id: action
+        uses: .
+        with:
+          directory: /tmp/gtp-retry/work
+          branch: main
+          tries: "3"
+      - name: Assert remote contains both commits (rebased)
+        run: |
+          set -e
+          REMOTE_SHA="$(cat /tmp/gtp-retry/remote_sha)"
+          rm -rf /tmp/gtp-retry/verify
+          git clone -b main /tmp/gtp-retry/remote.git /tmp/gtp-retry/verify
+          cd /tmp/gtp-retry/verify
+          git log --oneline
+          for f in base.txt remote.txt local.txt; do
+            if [ ! -f "$f" ]; then
+              echo "FAIL: $f missing on remote main"
+              exit 1
+            fi
+          done
+          if ! git merge-base --is-ancestor "$REMOTE_SHA" HEAD; then
+            echo "FAIL: remote commit not an ancestor (history was overwritten)"
+            exit 1
+          fi
+          MSG="$(git log -1 --format=%s)"
+          echo "tip message: $MSG"
+          if [ "$MSG" != "local change" ]; then
+            echo "FAIL: expected tip to be the rebased local change"
+            exit 1
+          fi
+          echo "PASS"

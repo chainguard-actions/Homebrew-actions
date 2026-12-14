@@ -1,0 +1,42 @@
+name: Test bump casks with full name and fork
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Set up stub brew and deprecation script
+        run: |
+          set -e
+          PARENT="$(dirname "$GITHUB_WORKSPACE")"
+          if [ ! -f "$PARENT/deprecate-master.sh" ]; then
+            printf '#!/bin/sh\necho "stub deprecate-master: $*"\n' > "$PARENT/deprecate-master.sh" 2>/dev/null || \
+              { printf '#!/bin/sh\necho "stub deprecate-master: $*"\n' | sudo tee "$PARENT/deprecate-master.sh" >/dev/null; }
+            chmod +x "$PARENT/deprecate-master.sh" 2>/dev/null || sudo chmod +x "$PARENT/deprecate-master.sh"
+          fi
+          mkdir -p "$RUNNER_TEMP/stubbin"
+          cat > "$RUNNER_TEMP/stubbin/brew" <<'EOF'
+          #!/bin/bash
+          echo "$*" >> "$RUNNER_TEMP/brew-calls.log"
+          exit 0
+          EOF
+          chmod +x "$RUNNER_TEMP/stubbin/brew"
+          : > "$RUNNER_TEMP/brew-calls.log"
+          echo "$RUNNER_TEMP/stubbin" >> "$GITHUB_PATH"
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+          casks: homebrew/cask/foo bar
+          fork: 'true'
+      - name: Assert brew bump invoked correctly
+        run: |
+          echo "calls:"; cat "$RUNNER_TEMP/brew-calls.log"
+          EXPECTED="bump --full-name --open-pr --casks homebrew/cask/foo bar"
+          ACTUAL="$(cat "$RUNNER_TEMP/brew-calls.log")"
+          if [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "FAIL: expected '$EXPECTED', got '$ACTUAL'"
+            exit 1
+          fi
+          echo "PASS"

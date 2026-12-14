@@ -1,0 +1,53 @@
+name: Test ANSI colour codes are stripped
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # act resets $GITHUB_STEP_SUMMARY per step; capture it in the background.
+      - name: Start step summary capture
+        run: |
+          SUMMARY="$GITHUB_STEP_SUMMARY"
+          echo "summary path: $SUMMARY"
+          rm -f /tmp/captured-summary.md
+          setsid nohup bash -c '
+            while :; do
+              if [ -s "$1" ]; then
+                cp "$1" /tmp/captured-summary.tmp 2>/dev/null
+                if [ -s /tmp/captured-summary.tmp ]; then
+                  mv -f /tmp/captured-summary.tmp /tmp/captured-summary.md
+                fi
+              fi
+              sleep 0.005
+            done
+          ' _ "$SUMMARY" </dev/null >/dev/null 2>&1 &
+          sleep 0.2
+      - name: Create coloured result file
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/color-workdir/bottles"
+          printf '\033[1;31mRED_MARKER\033[0m plain\n' > "$GITHUB_WORKSPACE/color-workdir/bottles/steps_output.txt"
+      - id: action
+        uses: .
+        with:
+          workdir: ${{ github.workspace }}/color-workdir
+          step_name: Colour Heading
+      - name: Assert colours stripped
+        run: |
+          sleep 0.2
+          F=/tmp/captured-summary.md
+          echo "--- captured summary ---"
+          cat -v "$F" || { echo "FAIL: no summary captured"; exit 1; }
+          echo "------------------------"
+          grep -q '### Colour Heading' "$F" || { echo "FAIL: heading missing"; exit 1; }
+          grep -q 'RED_MARKER plain' "$F" || { echo "FAIL: stripped content missing"; exit 1; }
+          if grep -q $'\033' "$F"; then
+            echo "FAIL: escape codes still present"
+            exit 1
+          fi
+          if [ -e "$GITHUB_WORKSPACE/color-workdir/bottles/steps_output.txt" ]; then
+            echo "FAIL: result file still exists"
+            exit 1
+          fi
+          echo "PASS"

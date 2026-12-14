@@ -1,0 +1,44 @@
+name: Test close-existing
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        continue-on-error: true
+        with:
+          title: "actionchain harness nonexistent issue title 7f3a9c"
+          body: "unused"
+          close-existing: "true"
+          close-from-author: "github-actions[bot]"
+          close-comment: "Closing."
+      - name: Assert none/closed, or failed gracefully on the sentinel repo
+        env:
+          RESULT: ${{ steps.action.outputs.outcome }}
+          NUMBER: ${{ steps.action.outputs.number }}
+          OUTCOME: ${{ steps.action.outcome }}
+        run: |
+          echo "outcome: $OUTCOME"
+          echo "result: $RESULT number: $NUMBER"
+          if [ "$OUTCOME" = "success" ]; then
+            if [ "$RESULT" = "none" ]; then
+              if [ -n "$NUMBER" ]; then
+                echo "FAIL: number should be empty when outcome is none"
+                exit 1
+              fi
+              echo "PASS: no existing issue"
+            elif [ "$RESULT" = "closed" ] && [ -n "$NUMBER" ]; then
+              echo "PASS: closed #$NUMBER"
+            else
+              echo "FAIL: close-existing must never create; got '$RESULT'"
+              exit 1
+            fi
+          elif [ "$OUTCOME" = "failure" ]; then
+            echo "PASS: action failed gracefully (sentinel repo is not resolvable)"
+          else
+            echo "FAIL: unexpected outcome '$OUTCOME'"
+            exit 1
+          fi

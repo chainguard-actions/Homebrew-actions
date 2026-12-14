@@ -1,0 +1,23 @@
+name: Test token configures git auth header
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - id: action
+        uses: .
+        with:
+          token: ${{ github.token }}
+      - name: Assert git extraheader configured
+        run: |
+          HEADER="$(git config --global --get "http.${GITHUB_SERVER_URL}/.extraheader" || true)"
+          if [ -z "$HEADER" ]; then
+            echo "FAIL: http.${GITHUB_SERVER_URL}/.extraheader not set"
+            exit 1
+          fi
+          case "$HEADER" in
+            "Authorization: basic "*) echo "PASS: auth header configured" ;;
+            *) echo "FAIL: unexpected header format"; exit 1 ;;
+          esac
