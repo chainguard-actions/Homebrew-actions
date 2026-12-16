@@ -151,11 +151,17 @@ runs:
           ruby_prefix_hash="$(printf '%s' "${RUBY_PREFIX}" | shasum -a 256 | awk '{print $1}')"
         fi
 
-        bundle_path="$(pwd)/vendor/bundle"
-        cache_prefix="setup-ruby-${RUNNER_OS}-${RUNNER_ARCH}-${RUBY_VERSION}-${PORTABLE_RUBY}-${ruby_prefix_hash}"
+        current_dir="$(pwd)"
+        bundle_path="${current_dir}/vendor/bundle"
+        safe_runner_os="$(printf '%s' "${RUNNER_OS}" | tr -d '\n\r')"
+        safe_runner_arch="$(printf '%s' "${RUNNER_ARCH}" | tr -d '\n\r')"
+        safe_ruby_version="$(printf '%s' "${RUBY_VERSION}" | tr -d '\n\r')"
+        safe_portable_ruby="$(printf '%s' "${PORTABLE_RUBY}" | tr -d '\n\r')"
+        cache_prefix="setup-ruby-${safe_runner_os}-${safe_runner_arch}-${safe_ruby_version}-${safe_portable_ruby}-${ruby_prefix_hash}"
 
         bundle_path="$(printf '%s' "${bundle_path}" | tr -d '\n\r')"
         cache_prefix="$(printf '%s' "${cache_prefix}" | tr -d '\n\r')"
+        source_hash="$(printf '%s' "${source_hash}" | tr -d '\n\r')"
 
         echo "bundle-path=${bundle_path}" >> "${GITHUB_OUTPUT}"
         echo "cache-key=${cache_prefix}-${source_hash}" >> "${GITHUB_OUTPUT}"
