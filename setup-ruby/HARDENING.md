@@ -4,32 +4,60 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **Homebrew--actions--setup-ruby/2026.12.14.1** was hardened automatically. 1 finding(s) were identified and resolved across 1 iteration(s).
+Action **Homebrew--actions--setup-ruby/2026.12.14.1** was hardened automatically. 2 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### github-env-injection (severity: high)
 
-The 'Configure Bundler cache' step writes values from outside the step to $GITHUB_OUTPUT without first running `printf '%s' ... | tr -d '\n\r'` on them. RUBY_VERSION and PORTABLE_RUBY come from `steps.setup.outputs.*` through env:. RUNNER_OS and RUNNER_ARCH are inherited process env vars. All four are joined into cache_prefix (line 138: `cache_prefix="setup-ruby-${RUNNER_OS}-${RUNNER_ARCH}-${RUBY_VERSION}-${PORTABLE_RUBY}-${ruby_prefix_hash}"`). cache_prefix is then written by `echo "cache-key=${cache_prefix}-${source_hash}" >> "${GITHUB_OUTPUT}"` (line 141) and by the restore-key line after it. A newline in any of these values could inject extra outputs.
+The 'Configure Bundler cache' step writes values that come from outside this step to $GITHUB_OUTPUT without first running printf '%s' ... | tr -d '\n\r'. RUBY_VERSION and PORTABLE_RUBY are steps.setup.outputs.*, and RUNNER_OS / RUNNER_ARCH are env vars the step inherits rather than sets. All four are combined into cache_prefix. bundle_path is built from $(pwd), which depends on the working-directory input. These values are then written with: echo "bundle-path=${bundle_path}" >> "${GITHUB_OUTPUT}", echo "cache-key=${cache_prefix}-${source_hash}" >> "${GITHUB_OUTPUT}" and echo "restore-key=${cache_prefix}-" >> "${GITHUB_OUTPUT}". If any of them contains a newline, it can add extra output entries. Fix: strip newlines from each value (printf '%s' "$v" | tr -d '\n\r') right before it is written.
 
 Locations:
 
-- `action.yml:138`
-- `action.yml:141`
+- `action.yml:143`
+
+### prior-fix (severity: high)
+
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/setup-ruby/action.yml b/setup-ruby/action.yml
+index ba4634a..3ce6530 100644
+--- a/setup-ruby/action.yml
++++ b/setup-ruby/action.yml
+@@ -134,8 +134,11 @@ runs:
+           ruby_prefix_hash="$(printf '%s' "${RUBY_PREFIX}" | shasum -a 256 | awk '{print $1}')"
+         fi
+ 
+-        bundle_path="$(pwd)/vendor/bundle"
+-        cache_prefix="setup-ruby-${RUNNER_OS}-${RUNNER_ARCH}-${RUBY_VERSION}-${PORTABLE_RUBY}-${ruby_prefix_hash}"
++        raw_bundle_path="$(pwd)/vendor/bundle"
++        bundle_path="$(printf '%s' "${raw_bundle_path}" | tr -d '\n\r')"
++        raw_cache_prefix="setup-ruby-${RUNNER_OS}-${RUNNER_ARCH}-${RUBY_VERSION}-${PORTABLE_RUBY}-${ruby_prefix_hash}"
++        cache_prefix="$(printf '%s' "${raw_cache_prefix}" | tr -d '\n\r')"
++        source_hash="$(printf '%s' "${source_hash}" | tr -d '\n\r')"
+ 
+         echo "bundle-path=${bundle_path}" >> "${GITHUB_OUTPUT}"
+         echo "cache-key=${cache_prefix}-${source_hash}" >> "${GITHUB_OUTPUT}"
+
+```
+
+Locations:
+
+- `action.yml`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** github-env-injection
+**Fixes applied:** github-env-injection, prior-fix
 
 **Notes:**
 
-In the 'Configure Bundler cache' step of action.yml, the values are now cleaned before they are written to $GITHUB_OUTPUT. cache_prefix (built from RUNNER_OS, RUNNER_ARCH, RUBY_VERSION, PORTABLE_RUBY and the prefix hash), bundle_path and source_hash each go through `printf '%s' | tr -d '\n\r'`, so a newline in any of them can no longer add extra outputs. The raw values are stored in their own variables first and cleaned in a separate assignment; the step's shell sets errexit (-e) and pipefail, so a failing command still stops the step. Nothing else in the file was changed. I didn't test this. Separately, the 'Set up Homebrew' step has `uses: $/setup-homebrew`, which looks malformed. It's outside this finding, so I left it alone, but it should be checked.
+In action.yml, I changed the 'Configure Bundler cache' step to strip newlines before anything reaches $GITHUB_OUTPUT. Each value now goes through printf '%s' | tr -d '\n\r' right before the echo that writes it: bundle_path (built from $(pwd)), cache_prefix (built from RUNNER_OS, RUNNER_ARCH, RUBY_VERSION and PORTABLE_RUBY) and source_hash. This is the same change the previous harden made. Each command runs on its own line and the step's shell is 'bash -euo pipefail', so a failing command still stops the step. I made no other changes and did not run the action.
 
