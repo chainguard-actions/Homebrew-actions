@@ -64,9 +64,12 @@ runs:
           arch="$(uname -m)"
           cache_key_prefix="${macos_version}-${arch}"
         fi
-        echo "cache_key_prefix=${cache_key_prefix}" >> "${GITHUB_OUTPUT}"
-        echo "macos_version=${macos_version:-}" >> "${GITHUB_OUTPUT}"
-        echo "arch=${arch:-}" >> "${GITHUB_OUTPUT}"
+        safe_cache_key_prefix="$(printf '%s' "${cache_key_prefix}" | tr -d '\n\r')"
+        safe_macos_version="$(printf '%s' "${macos_version:-}" | tr -d '\n\r')"
+        safe_arch="$(printf '%s' "${arch:-}" | tr -d '\n\r')"
+        echo "cache_key_prefix=${safe_cache_key_prefix}" >> "${GITHUB_OUTPUT}"
+        echo "macos_version=${safe_macos_version}" >> "${GITHUB_OUTPUT}"
+        echo "arch=${safe_arch}" >> "${GITHUB_OUTPUT}"
 
     - name: Cache Homebrew Bundler RubyGems
       id: cache

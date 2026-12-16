@@ -73,9 +73,7 @@ runs:
       env:
         PORTABLE_RUBY: ${{ inputs.portable-ruby }}
         DEBUG: ${{ inputs.debug }}
-      # zizmor: ignore[github-env] is safe here because we only write fixed values
-      # computed in this step (no untrusted input) to GITHUB_OUTPUT/GITHUB_PATH.
-      run: | # zizmor: ignore[github-env]
+      run: |
         PORTABLE_RUBY="${PORTABLE_RUBY:-false}"
         DEBUG="${DEBUG:-false}"
 
@@ -112,16 +110,20 @@ runs:
           exit 1
         fi
 
-        echo "ruby-path=${ruby_path}" >> "${GITHUB_OUTPUT}"
+        safe_ruby_path="$(printf '%s' "${ruby_path}" | tr -d '\n\r')"
+        echo "ruby-path=${safe_ruby_path}" >> "${GITHUB_OUTPUT}"
 
         ruby_version="$(${ruby_path} -e 'print RUBY_VERSION')"
-        echo "ruby-version=${ruby_version}" >> "${GITHUB_OUTPUT}"
+        safe_ruby_version="$(printf '%s' "${ruby_version}" | tr -d '\n\r')"
+        echo "ruby-version=${safe_ruby_version}" >> "${GITHUB_OUTPUT}"
 
         ruby_bin="$(dirname "${ruby_path}")"
-        echo "${ruby_bin}" >> "${GITHUB_PATH}"
+        safe_ruby_bin="$(printf '%s' "${ruby_bin}" | tr -d '\n\r')"
+        echo "${safe_ruby_bin}" >> "${GITHUB_PATH}"
 
         ruby_prefix="$(dirname "${ruby_bin}")"
-        echo "ruby-prefix=${ruby_prefix}" >> "${GITHUB_OUTPUT}"
+        safe_ruby_prefix="$(printf '%s' "${ruby_prefix}" | tr -d '\n\r')"
+        echo "ruby-prefix=${safe_ruby_prefix}" >> "${GITHUB_OUTPUT}"
 
     - name: Configure Bundler cache
       if: inputs.bundler-cache == 'true'
